@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	osapi "github.com/lxc/incus-os/incus-osd/api"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -46,6 +48,7 @@ data "incusos_services" "this" {}
 					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.#", "2"),
 					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.boot", "true"),
 					resource.TestCheckResourceAttr("data.incusos_system_security.this", "secure_boot_enabled", "true"),
+					resource.TestCheckNoResourceAttr("data.incusos_system_security.this", "secure_boot_pending_enrollment.type"),
 					resource.TestCheckResourceAttr("data.incusos_system_security.this", "tpm_status", "ok"),
 					resource.TestCheckResourceAttr("data.incusos_system_network.this", "interfaces.enp1s0.state", "routable"),
 					resource.TestCheckResourceAttr("data.incusos_system_network.this", "interfaces.enp1s0.lldp.#", "1"),
@@ -863,4 +866,132 @@ resource "incusos_system_network" "this" {
 	if mock.networkConfirmCount != 1 {
 		t.Fatalf("expected 1 confirmation, got %d", mock.networkConfirmCount)
 	}
+}
+
+func TestAccDataSourceSystemSecurityPendingEnrollment(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	mock.security.State.SecureBootPendingEnrollment = &osapi.SystemSecuritySecureBootEnrollment{
+		Type:          "db",
+		Fingerprint:   "11:22:33:44:55:66",
+		File:          "db_20261125.der",
+		SignatureGUID: "12345678-1234-1234-1234-1234567890ab",
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_system_security" "this" {}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.incusos_system_security.this", "secure_boot_pending_enrollment.type", "db"),
+					resource.TestCheckResourceAttr("data.incusos_system_security.this", "secure_boot_pending_enrollment.fingerprint", "11:22:33:44:55:66"),
+					resource.TestCheckResourceAttr("data.incusos_system_security.this", "secure_boot_pending_enrollment.file", "db_20261125.der"),
+					resource.TestCheckResourceAttr("data.incusos_system_security.this", "secure_boot_pending_enrollment.signature_guid", "12345678-1234-1234-1234-1234567890ab"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationIncus(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_application" "incus" {
+  name = "incus"
+
+  incus = {
+    logging = {
+      verbose = true
+    }
+    lxcfs = {
+      load_average = true
+    }
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_application.incus", "name", "incus"),
+					resource.TestCheckResourceAttr("incusos_application.incus", "is_primary", "true"),
+					resource.TestCheckResourceAttr("incusos_application.incus", "incus.logging.verbose", "true"),
+					resource.TestCheckNoResourceAttr("incusos_application.incus", "incus.logging.debug"),
+					resource.TestCheckResourceAttr("incusos_application.incus", "incus.lxcfs.load_average", "true"),
+					resource.TestCheckNoResourceAttr("incusos_application.incus", "incus.lxcfs.cpu_shares"),
+				),
+			},
+			{
+				ResourceName:      "incusos_application.incus",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_application" "incus" {
+  name                 = "incus"
+  pin_current_versions = true
+
+  incus = {
+    logging = {
+      debug   = true
+      verbose = false
+    }
+    lxcfs = {
+      cpu_shares   = true
+      load_average = false
+    }
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_application.incus", "pin_current_versions", "true"),
+					resource.TestCheckResourceAttr("incusos_application.incus", "incus.logging.debug", "true"),
+					resource.TestCheckResourceAttr("incusos_application.incus", "incus.logging.verbose", "false"),
+					resource.TestCheckResourceAttr("incusos_application.incus", "incus.lxcfs.cpu_shares", "true"),
+					resource.TestCheckResourceAttr("incusos_application.incus", "incus.lxcfs.load_average", "false"),
+				),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_application" "incus" {
+  name = "incus"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_application.incus", "pin_current_versions", "false"),
+					resource.TestCheckNoResourceAttr("incusos_application.incus", "incus.logging.debug"),
+					resource.TestCheckNoResourceAttr("incusos_application.incus", "incus.lxcfs.cpu_shares"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationIncusInvalidName(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_application" "gpu" {
+  name = "gpu-support"
+
+  incus = {
+    logging = {
+      debug = true
+    }
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`Invalid Incus application configuration`),
+			},
+		},
+	})
 }

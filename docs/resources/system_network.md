@@ -279,7 +279,7 @@ Optional:
 
 - `addresses` (List of String)
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--wireguard--firewall_rules))
-- `mtu` (Number)
+- `mtu` (Number) Interface MTU. Defaults to `1280` when unset.
 - `peers` (Attributes List) (see [below for nested schema](#nestedatt--wireguard--peers))
 - `port` (Number)
 - `private_key` (String, Sensitive)

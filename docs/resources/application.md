@@ -21,6 +21,7 @@ Manages an IncusOS application (`/1.0/applications/{name}`), such as `gpu-suppor
 
 ### Optional
 
+- `incus` (Attributes) Incus-specific application configuration (only valid when `name` is `incus` or an `incus-*` edition such as `incus-lts-7.0`). Changing these options restarts the Incus daemon. (see [below for nested schema](#nestedatt--incus))
 - `pin_current_versions` (Boolean) When true, prevent newer versions of this application from being downloaded.
 
 ### Read-Only
@@ -31,3 +32,28 @@ Manages an IncusOS application (`/1.0/applications/{name}`), such as `gpu-suppor
 - `initialized` (Boolean) Whether the application has been initialized.
 - `is_primary` (Boolean) Whether this is the primary application on the IncusOS host.
 - `version` (String) Installed application version identifier.
+
+<a id="nestedatt--incus"></a>
+### Nested Schema for `incus`
+
+Optional:
+
+- `logging` (Attributes) Incus daemon logging options. (see [below for nested schema](#nestedatt--incus--logging))
+- `lxcfs` (Attributes) LXCFS behavior options for containers. (see [below for nested schema](#nestedatt--incus--lxcfs))
+
+<a id="nestedatt--incus--logging"></a>
+### Nested Schema for `incus.logging`
+
+Optional:
+
+- `debug` (Boolean) Log debug messages in addition to informational messages.
+- `verbose` (Boolean) Log informational messages rather than only warnings and errors.
+
+
+<a id="nestedatt--incus--lxcfs"></a>
+### Nested Schema for `incus.lxcfs`
+
+Optional:
+
+- `cpu_shares` (Boolean) Take container CPU allowance into account when reporting available CPUs.
+- `load_average` (Boolean) Report a per-container load average rather than the host load average.

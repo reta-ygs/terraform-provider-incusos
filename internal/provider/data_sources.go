@@ -204,15 +204,16 @@ var _ datasource.DataSource = (*systemSecurityDataSource)(nil)
 type systemSecurityDataSource struct{ client *client.Client }
 
 type systemSecurityDataSourceModel struct {
-	ID                              types.String                        `tfsdk:"id"`
-	SecureBootEnabled               types.Bool                          `tfsdk:"secure_boot_enabled"`
-	SystemStateIsTrusted            types.Bool                          `tfsdk:"system_state_is_trusted"`
-	SystemStateStatus               types.String                        `tfsdk:"system_state_status"`
-	TPMStatus                       types.String                        `tfsdk:"tpm_status"`
-	TPMPublicKey                    types.String                        `tfsdk:"tpm_public_key"`
-	EncryptionRecoveryKeysRetrieved types.Bool                          `tfsdk:"encryption_recovery_keys_retrieved"`
-	EncryptedVolumes                []systemSecurityEncryptedVolModel   `tfsdk:"encrypted_volumes"`
-	SecureBootCertificates          []systemSecuritySecureBootCertModel `tfsdk:"secure_boot_certificates"`
+	ID                              types.String                             `tfsdk:"id"`
+	SecureBootEnabled               types.Bool                               `tfsdk:"secure_boot_enabled"`
+	SecureBootPendingEnrollment     *systemSecuritySecureBootEnrollmentModel `tfsdk:"secure_boot_pending_enrollment"`
+	SystemStateIsTrusted            types.Bool                               `tfsdk:"system_state_is_trusted"`
+	SystemStateStatus               types.String                             `tfsdk:"system_state_status"`
+	TPMStatus                       types.String                             `tfsdk:"tpm_status"`
+	TPMPublicKey                    types.String                             `tfsdk:"tpm_public_key"`
+	EncryptionRecoveryKeysRetrieved types.Bool                               `tfsdk:"encryption_recovery_keys_retrieved"`
+	EncryptedVolumes                []systemSecurityEncryptedVolModel        `tfsdk:"encrypted_volumes"`
+	SecureBootCertificates          []systemSecuritySecureBootCertModel      `tfsdk:"secure_boot_certificates"`
 }
 
 type systemSecurityEncryptedVolModel struct {
@@ -225,6 +226,13 @@ type systemSecuritySecureBootCertModel struct {
 	Fingerprint types.String `tfsdk:"fingerprint"`
 	Subject     types.String `tfsdk:"subject"`
 	Issuer      types.String `tfsdk:"issuer"`
+}
+
+type systemSecuritySecureBootEnrollmentModel struct {
+	Type          types.String `tfsdk:"type"`
+	Fingerprint   types.String `tfsdk:"fingerprint"`
+	File          types.String `tfsdk:"file"`
+	SignatureGUID types.String `tfsdk:"signature_guid"`
 }
 
 func NewSystemSecurityDataSource() datasource.DataSource { return &systemSecurityDataSource{} }
@@ -264,6 +272,16 @@ func (d *systemSecurityDataSource) Schema(_ context.Context, _ datasource.Schema
 					},
 				},
 			},
+			"secure_boot_pending_enrollment": schema.SingleNestedAttribute{
+				MarkdownDescription: "Secure Boot certificate waiting for manual enrollment in firmware setup when firmware dropped a runtime EFI variable update.",
+				Computed:            true,
+				Attributes: map[string]schema.Attribute{
+					"type":           schema.StringAttribute{Computed: true},
+					"fingerprint":    schema.StringAttribute{Computed: true},
+					"file":           schema.StringAttribute{Computed: true},
+					"signature_guid": schema.StringAttribute{Computed: true},
+				},
+			},
 		},
 	}
 }
@@ -297,9 +315,20 @@ func (d *systemSecurityDataSource) Read(ctx context.Context, _ datasource.ReadRe
 		})
 	}
 
+	var pendingEnrollment *systemSecuritySecureBootEnrollmentModel
+	if res.State.SecureBootPendingEnrollment != nil {
+		pendingEnrollment = &systemSecuritySecureBootEnrollmentModel{
+			Type:          types.StringValue(res.State.SecureBootPendingEnrollment.Type),
+			Fingerprint:   types.StringValue(res.State.SecureBootPendingEnrollment.Fingerprint),
+			File:          types.StringValue(res.State.SecureBootPendingEnrollment.File),
+			SignatureGUID: types.StringValue(res.State.SecureBootPendingEnrollment.SignatureGUID),
+		}
+	}
+
 	state := systemSecurityDataSourceModel{
 		ID:                              types.StringValue("system-security"),
 		SecureBootEnabled:               types.BoolValue(res.State.SecureBootEnabled),
+		SecureBootPendingEnrollment:     pendingEnrollment,
 		SystemStateIsTrusted:            types.BoolValue(res.State.SystemStateIsTrusted),
 		SystemStateStatus:               types.StringValue(res.State.SystemStateStatus),
 		TPMStatus:                       types.StringValue(string(res.State.TPMStatus)),

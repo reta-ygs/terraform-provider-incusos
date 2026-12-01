@@ -87,6 +87,16 @@ func IsNotFound(err error) bool {
 	return false
 }
 
+// IsConflict reports whether err represents an HTTP 409 Conflict error.
+func IsConflict(err error) bool {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode == http.StatusConflict || apiErr.ErrorCode == http.StatusConflict
+	}
+
+	return false
+}
+
 // apiEnvelope matches the standard Incus/IncusOS JSON response envelope.
 type apiEnvelope struct {
 	Type       string          `json:"type"`
@@ -688,6 +698,21 @@ func (c *Client) GetApplication(ctx context.Context, name string) (*osapi.Applic
 
 // UpdateApplication calls PUT /1.0/applications/{name}.
 func (c *Client) UpdateApplication(ctx context.Context, name string, cfg osapi.Application) error {
+	return c.do(ctx, http.MethodPut, "/1.0/applications/"+url.PathEscape(name), cfg, nil)
+}
+
+// GetApplicationIncus calls GET /1.0/applications/{name} and decodes Incus-specific state and config.
+func (c *Client) GetApplicationIncus(ctx context.Context, name string) (*osapi.ApplicationIncus, error) {
+	var out osapi.ApplicationIncus
+	if err := c.do(ctx, http.MethodGet, "/1.0/applications/"+url.PathEscape(name), nil, &out); err != nil {
+		return nil, err
+	}
+
+	return &out, nil
+}
+
+// UpdateApplicationIncus calls PUT /1.0/applications/{name} with Incus-specific configuration.
+func (c *Client) UpdateApplicationIncus(ctx context.Context, name string, cfg osapi.ApplicationIncus) error {
 	return c.do(ctx, http.MethodPut, "/1.0/applications/"+url.PathEscape(name), cfg, nil)
 }
 

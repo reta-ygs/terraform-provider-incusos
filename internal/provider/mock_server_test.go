@@ -43,7 +43,7 @@ type mockIncusOSServer struct {
 	security                       osapi.SystemSecurity
 	update                         osapi.SystemUpdate
 	fallback                       osapi.SystemFallbackListener
-	applications                   map[string]osapi.Application
+	applications                   map[string]json.RawMessage
 	services                       map[string]json.RawMessage
 }
 
@@ -186,25 +186,26 @@ func newMockIncusOSServer(t *testing.T) *mockIncusOSServer {
 				NeedsReboot: false,
 			},
 		},
-		applications: map[string]osapi.Application{
-			"incus": {
-				State: osapi.ApplicationState{
-					IsPrimary:         true,
-					Initialized:       true,
-					FriendlyVersion:   "7.6.0 [202611200000]",
-					Version:           "202611200000",
-					AvailableVersions: []string{"202611200000"},
-				},
-			},
-		},
-		services: map[string]json.RawMessage{},
+		applications: map[string]json.RawMessage{},
+		services:     map[string]json.RawMessage{},
 	}
 
-	// Pre-populate empty service states
+	// Pre-populate applications and empty service states
 	mustMarshal := func(v any) json.RawMessage {
 		b, _ := json.Marshal(v)
 		return b
 	}
+	m.applications["incus"] = mustMarshal(osapi.ApplicationIncus{
+		State: osapi.ApplicationIncusState{
+			ApplicationState: osapi.ApplicationState{
+				IsPrimary:         true,
+				Initialized:       true,
+				FriendlyVersion:   "7.7.0 [202612010000]",
+				Version:           "202612010000",
+				AvailableVersions: []string{"202612010000"},
+			},
+		},
+	})
 	m.services["ceph"] = mustMarshal(osapi.ServiceCeph{})
 	m.services["iscsi"] = mustMarshal(osapi.ServiceISCSI{State: osapi.ServiceISCSIState{InitiatorName: "iqn.2026-01.org.incusos:node01"}})
 	m.services["linstor"] = mustMarshal(osapi.ServiceLinstor{})
@@ -525,14 +526,19 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 			Name string `json:"name"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		m.applications[req.Name] = osapi.Application{
+		if _, exists := m.applications[req.Name]; exists {
+			writeError(w, http.StatusConflict, "application is already installed")
+			return
+		}
+		b, _ := json.Marshal(osapi.Application{
 			State: osapi.ApplicationState{
 				Initialized:       true,
 				FriendlyVersion:   "1.0.0",
-				Version:           "202611200000",
-				AvailableVersions: []string{"202611200000"},
+				Version:           "202612010000",
+				AvailableVersions: []string{"202612010000"},
 			},
-		}
+		})
+		m.applications[req.Name] = b
 		writeSync(w, map[string]any{})
 	case "/1.0/services":
 		urls := make([]string, 0, len(m.services))
@@ -545,23 +551,45 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(p, "/1.0/applications/") {
 			rest := strings.TrimPrefix(p, "/1.0/applications/")
 			if name, ok := strings.CutSuffix(rest, "/:remove"); ok {
+				raw, exists := m.applications[name]
+				if !exists {
+					writeNotFound(w, "application not found")
+					return
+				}
+				var existing osapi.Application
+				_ = json.Unmarshal(raw, &existing)
+				if existing.State.IsPrimary {
+					writeError(w, http.StatusBadRequest, "cannot remove primary application")
+					return
+				}
 				delete(m.applications, name)
 				writeSync(w, map[string]any{})
 				return
 			}
-			app, exists := m.applications[rest]
+			raw, exists := m.applications[rest]
 			if !exists {
 				writeNotFound(w, "application not found")
 				return
 			}
 			if r.Method == http.MethodGet {
-				writeSync(w, app)
+				writeSync(w, raw)
 				return
 			}
-			var req osapi.Application
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			app.Config = req.Config
-			m.applications[rest] = app
+			if isIncusApplication(rest) {
+				var existing, req osapi.ApplicationIncus
+				_ = json.Unmarshal(raw, &existing)
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				existing.Config = req.Config
+				updated, _ := json.Marshal(existing)
+				m.applications[rest] = updated
+			} else {
+				var existing, req osapi.Application
+				_ = json.Unmarshal(raw, &existing)
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				existing.Config = req.Config
+				updated, _ := json.Marshal(existing)
+				m.applications[rest] = updated
+			}
 			writeSync(w, map[string]any{})
 			return
 		}

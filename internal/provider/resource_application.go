@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -17,8 +19,9 @@ import (
 )
 
 var (
-	_ resource.Resource                = (*applicationResource)(nil)
-	_ resource.ResourceWithImportState = (*applicationResource)(nil)
+	_ resource.Resource                   = (*applicationResource)(nil)
+	_ resource.ResourceWithImportState    = (*applicationResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*applicationResource)(nil)
 )
 
 type applicationResource struct {
@@ -26,14 +29,34 @@ type applicationResource struct {
 }
 
 type applicationModel struct {
-	ID                 types.String `tfsdk:"id"`
-	Name               types.String `tfsdk:"name"`
-	PinCurrentVersions types.Bool   `tfsdk:"pin_current_versions"`
-	IsPrimary          types.Bool   `tfsdk:"is_primary"`
-	Initialized        types.Bool   `tfsdk:"initialized"`
-	FriendlyVersion    types.String `tfsdk:"friendly_version"`
-	Version            types.String `tfsdk:"version"`
-	AvailableVersions  types.List   `tfsdk:"available_versions"`
+	ID                 types.String                 `tfsdk:"id"`
+	Name               types.String                 `tfsdk:"name"`
+	PinCurrentVersions types.Bool                   `tfsdk:"pin_current_versions"`
+	Incus              *applicationIncusConfigModel `tfsdk:"incus"`
+	IsPrimary          types.Bool                   `tfsdk:"is_primary"`
+	Initialized        types.Bool                   `tfsdk:"initialized"`
+	FriendlyVersion    types.String                 `tfsdk:"friendly_version"`
+	Version            types.String                 `tfsdk:"version"`
+	AvailableVersions  types.List                   `tfsdk:"available_versions"`
+}
+
+type applicationIncusConfigModel struct {
+	Logging *applicationIncusLoggingModel `tfsdk:"logging"`
+	LXCFS   *applicationIncusLXCFSModel   `tfsdk:"lxcfs"`
+}
+
+type applicationIncusLoggingModel struct {
+	Debug   types.Bool `tfsdk:"debug"`
+	Verbose types.Bool `tfsdk:"verbose"`
+}
+
+type applicationIncusLXCFSModel struct {
+	CPUShares   types.Bool `tfsdk:"cpu_shares"`
+	LoadAverage types.Bool `tfsdk:"load_average"`
+}
+
+func isIncusApplication(name string) bool {
+	return name == "incus" || strings.HasPrefix(name, "incus-")
 }
 
 func NewApplicationResource() resource.Resource {
@@ -67,6 +90,40 @@ func (r *applicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Computed:            true,
 				Default:             booldefault.StaticBool(false),
 			},
+			"incus": schema.SingleNestedAttribute{
+				MarkdownDescription: "Incus-specific application configuration (only valid when `name` is `incus` or an `incus-*` edition such as `incus-lts-7.0`). Changing these options restarts the Incus daemon.",
+				Optional:            true,
+				Attributes: map[string]schema.Attribute{
+					"logging": schema.SingleNestedAttribute{
+						MarkdownDescription: "Incus daemon logging options.",
+						Optional:            true,
+						Attributes: map[string]schema.Attribute{
+							"debug": schema.BoolAttribute{
+								MarkdownDescription: "Log debug messages in addition to informational messages.",
+								Optional:            true,
+							},
+							"verbose": schema.BoolAttribute{
+								MarkdownDescription: "Log informational messages rather than only warnings and errors.",
+								Optional:            true,
+							},
+						},
+					},
+					"lxcfs": schema.SingleNestedAttribute{
+						MarkdownDescription: "LXCFS behavior options for containers.",
+						Optional:            true,
+						Attributes: map[string]schema.Attribute{
+							"cpu_shares": schema.BoolAttribute{
+								MarkdownDescription: "Take container CPU allowance into account when reporting available CPUs.",
+								Optional:            true,
+							},
+							"load_average": schema.BoolAttribute{
+								MarkdownDescription: "Report a per-container load average rather than the host load average.",
+								Optional:            true,
+							},
+						},
+					},
+				},
+			},
 			"is_primary": schema.BoolAttribute{
 				MarkdownDescription: "Whether this is the primary application on the IncusOS host.",
 				Computed:            true,
@@ -92,6 +149,22 @@ func (r *applicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 	}
 }
 
+func (r *applicationResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config applicationModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if !config.Name.IsNull() && !config.Name.IsUnknown() && config.Incus != nil && !isIncusApplication(config.Name.ValueString()) {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("incus"),
+			"Invalid Incus application configuration",
+			fmt.Sprintf("The `incus` attribute can only be set when `name` is `incus` or an `incus-*` edition, got %q.", config.Name.ValueString()),
+		)
+	}
+}
+
 func (r *applicationResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	r.client = extractClient(req.ProviderData, &resp.Diagnostics)
 }
@@ -104,22 +177,65 @@ func (r *applicationResource) Create(ctx context.Context, req resource.CreateReq
 	}
 
 	name := plan.Name.ValueString()
+	adoptedPrimary := false
 	if err := r.client.InstallApplication(ctx, name); err != nil {
-		resp.Diagnostics.AddError("Failed to install application", err.Error())
-
-		return
-	}
-
-	if plan.PinCurrentVersions.ValueBool() {
-		err := r.client.UpdateApplication(ctx, name, osapi.Application{
-			Config: osapi.ApplicationConfig{
-				PinCurrentVersions: true,
-			},
-		})
-		if err != nil {
-			resp.Diagnostics.AddError("Failed to configure application", err.Error())
+		if !client.IsConflict(err) {
+			resp.Diagnostics.AddError("Failed to install application", err.Error())
 
 			return
+		}
+
+		// Primary applications (such as `incus`) are pre-installed on IncusOS and cannot be
+		// re-installed via POST /1.0/applications; adopt them so Terraform can manage their config.
+		existing, getErr := r.client.GetApplication(ctx, name)
+		if getErr != nil || !existing.State.IsPrimary {
+			resp.Diagnostics.AddError("Failed to install application", err.Error())
+
+			return
+		}
+
+		adoptedPrimary = true
+	}
+
+	if isIncusApplication(name) {
+		desired := plan.toIncusAPI()
+		needsUpdate := plan.PinCurrentVersions.ValueBool() || plan.Incus != nil
+		if adoptedPrimary {
+			existingIncus, getErr := r.client.GetApplicationIncus(ctx, name)
+			if getErr != nil {
+				resp.Diagnostics.AddError("Failed to read application", getErr.Error())
+
+				return
+			}
+			needsUpdate = existingIncus.Config != desired.Config
+		}
+
+		if needsUpdate {
+			if err := r.client.UpdateApplicationIncus(ctx, name, desired); err != nil {
+				resp.Diagnostics.AddError("Failed to configure application", err.Error())
+
+				return
+			}
+		}
+	} else {
+		desired := plan.toAPI()
+		needsUpdate := plan.PinCurrentVersions.ValueBool()
+		if adoptedPrimary {
+			existing, getErr := r.client.GetApplication(ctx, name)
+			if getErr != nil {
+				resp.Diagnostics.AddError("Failed to read application", getErr.Error())
+
+				return
+			}
+			needsUpdate = existing.Config != desired.Config
+		}
+
+		if needsUpdate {
+			if err := r.client.UpdateApplication(ctx, name, desired); err != nil {
+				resp.Diagnostics.AddError("Failed to configure application", err.Error())
+
+				return
+			}
 		}
 	}
 
@@ -162,11 +278,13 @@ func (r *applicationResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
-	err := r.client.UpdateApplication(ctx, plan.Name.ValueString(), osapi.Application{
-		Config: osapi.ApplicationConfig{
-			PinCurrentVersions: plan.PinCurrentVersions.ValueBool(),
-		},
-	})
+	name := plan.Name.ValueString()
+	var err error
+	if isIncusApplication(name) {
+		err = r.client.UpdateApplicationIncus(ctx, name, plan.toIncusAPI())
+	} else {
+		err = r.client.UpdateApplication(ctx, name, plan.toAPI())
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to update application", err.Error())
 
@@ -188,6 +306,12 @@ func (r *applicationResource) Delete(ctx context.Context, req resource.DeleteReq
 		return
 	}
 
+	// Primary applications (such as `incus`) cannot be uninstalled from IncusOS;
+	// destroying the Terraform resource simply stops managing it in state.
+	if state.IsPrimary.ValueBool() {
+		return
+	}
+
 	if err := r.client.RemoveApplication(ctx, state.Name.ValueString()); err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Failed to remove application", err.Error())
 	}
@@ -197,8 +321,101 @@ func (r *applicationResource) ImportState(ctx context.Context, req resource.Impo
 	resource.ImportStatePassthroughID(ctx, path.Root("name"), req, resp)
 }
 
+func (m *applicationModel) toAPI() osapi.Application {
+	return osapi.Application{
+		Config: osapi.ApplicationConfig{
+			PinCurrentVersions: m.PinCurrentVersions.ValueBool(),
+		},
+	}
+}
+
+func (m *applicationModel) toIncusAPI() osapi.ApplicationIncus {
+	out := osapi.ApplicationIncus{
+		Config: osapi.ApplicationIncusConfig{
+			ApplicationConfig: osapi.ApplicationConfig{
+				PinCurrentVersions: m.PinCurrentVersions.ValueBool(),
+			},
+		},
+	}
+
+	if m.Incus != nil {
+		if m.Incus.Logging != nil {
+			out.Config.Logging = osapi.ApplicationIncusConfigLogging{
+				Debug:   m.Incus.Logging.Debug.ValueBool(),
+				Verbose: m.Incus.Logging.Verbose.ValueBool(),
+			}
+		}
+
+		if m.Incus.LXCFS != nil {
+			out.Config.LXCFS = osapi.ApplicationIncusConfigLXCFS{
+				CPUShares:   m.Incus.LXCFS.CPUShares.ValueBool(),
+				LoadAverage: m.Incus.LXCFS.LoadAverage.ValueBool(),
+			}
+		}
+	}
+
+	return out
+}
+
 func (r *applicationResource) readIntoModel(ctx context.Context, model *applicationModel, diags *diag.Diagnostics) bool {
-	res, err := r.client.GetApplication(ctx, model.Name.ValueString())
+	name := model.Name.ValueString()
+	if isIncusApplication(name) {
+		res, err := r.client.GetApplicationIncus(ctx, name)
+		if err != nil {
+			if client.IsNotFound(err) {
+				return false
+			}
+
+			diags.AddError("Failed to read application", err.Error())
+
+			return false
+		}
+
+		prevIncus := model.Incus
+		var prevLogging *applicationIncusLoggingModel
+		var prevLXCFS *applicationIncusLXCFSModel
+		if prevIncus != nil {
+			prevLogging = prevIncus.Logging
+			prevLXCFS = prevIncus.LXCFS
+		}
+
+		var logging *applicationIncusLoggingModel
+		if res.Config.Logging.Debug || res.Config.Logging.Verbose || prevLogging != nil {
+			logging = &applicationIncusLoggingModel{
+				Debug:   boolValueOrNull(res.Config.Logging.Debug, prevLogging == nil || prevLogging.Debug.IsNull()),
+				Verbose: boolValueOrNull(res.Config.Logging.Verbose, prevLogging == nil || prevLogging.Verbose.IsNull()),
+			}
+		}
+
+		var lxcfs *applicationIncusLXCFSModel
+		if res.Config.LXCFS.CPUShares || res.Config.LXCFS.LoadAverage || prevLXCFS != nil {
+			lxcfs = &applicationIncusLXCFSModel{
+				CPUShares:   boolValueOrNull(res.Config.LXCFS.CPUShares, prevLXCFS == nil || prevLXCFS.CPUShares.IsNull()),
+				LoadAverage: boolValueOrNull(res.Config.LXCFS.LoadAverage, prevLXCFS == nil || prevLXCFS.LoadAverage.IsNull()),
+			}
+		}
+
+		if logging != nil || lxcfs != nil || prevIncus != nil {
+			model.Incus = &applicationIncusConfigModel{
+				Logging: logging,
+				LXCFS:   lxcfs,
+			}
+		} else {
+			model.Incus = nil
+		}
+
+		model.ID = model.Name
+		model.PinCurrentVersions = types.BoolValue(res.Config.PinCurrentVersions)
+		model.IsPrimary = types.BoolValue(res.State.IsPrimary)
+		model.Initialized = types.BoolValue(res.State.Initialized)
+		model.FriendlyVersion = types.StringValue(res.State.FriendlyVersion)
+		model.Version = types.StringValue(res.State.Version)
+		model.AvailableVersions = stringSliceToList(ctx, res.State.AvailableVersions, false, diags)
+
+		return true
+	}
+
+	res, err := r.client.GetApplication(ctx, name)
 	if err != nil {
 		if client.IsNotFound(err) {
 			return false
@@ -211,6 +428,7 @@ func (r *applicationResource) readIntoModel(ctx context.Context, model *applicat
 
 	model.ID = model.Name
 	model.PinCurrentVersions = types.BoolValue(res.Config.PinCurrentVersions)
+	model.Incus = nil
 	model.IsPrimary = types.BoolValue(res.State.IsPrimary)
 	model.Initialized = types.BoolValue(res.State.Initialized)
 	model.FriendlyVersion = types.StringValue(res.State.FriendlyVersion)
