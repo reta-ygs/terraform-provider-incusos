@@ -545,14 +545,15 @@ func (r *applicationResource) waitForConfig(ctx context.Context, name string, ch
 	var lastErr error
 	for {
 		matched, err := check(ctx)
-		if err == nil {
+		switch {
+		case err == nil:
 			if matched {
 				return nil
 			}
 			lastErr = nil
-		} else if client.IsNotFound(err) || ctx.Err() != nil {
+		case client.IsNotFound(err) || ctx.Err() != nil:
 			return err
-		} else {
+		default:
 			lastErr = err
 		}
 
