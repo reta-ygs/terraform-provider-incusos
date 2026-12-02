@@ -185,6 +185,7 @@ resource "incusos_system_fallback_listener" "this" {
 					resource.TestCheckResourceAttr("incusos_system_provider.this", "registered", "true"),
 					resource.TestCheckResourceAttr("incusos_system_security.this", "tpm_status", "ok"),
 					resource.TestCheckResourceAttr("incusos_system_update.this", "channel", "stable"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "false"),
 					resource.TestCheckResourceAttr("incusos_system_fallback_listener.this", "active", "true"),
 				),
 			},
@@ -238,6 +239,55 @@ resource "incusos_system_power" "this" {}
 `,
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckNoResourceAttr("incusos_system_power.this", "screen_blank_timeout"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemUpdateSkipStartupCheck(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_update" "this" {
+  channel         = "stable"
+  check_frequency = "6h"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "false"),
+				),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_update" "this" {
+  channel            = "stable"
+  check_frequency    = "6h"
+  skip_startup_check = true
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "true"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_update.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_update" "this" {
+  channel         = "stable"
+  check_frequency = "6h"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "false"),
 				),
 			},
 		},
