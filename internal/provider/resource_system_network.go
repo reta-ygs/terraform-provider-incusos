@@ -373,7 +373,7 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
 						"port":                schema.Int64Attribute{Optional: true},
 						"private_key":         schema.StringAttribute{Optional: true, Sensitive: true},
-						"mtu":                 schema.Int64Attribute{Optional: true},
+						"mtu":                 schema.Int64Attribute{MarkdownDescription: "Interface MTU. Defaults to `1280` when unset.", Optional: true},
 						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
 						"required_for_online": schema.StringAttribute{Optional: true},
 						"peers": schema.ListNestedAttribute{

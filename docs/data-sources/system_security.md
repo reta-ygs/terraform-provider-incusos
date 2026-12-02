@@ -22,6 +22,7 @@ Reads IncusOS system security state (Secure Boot, TPM, encrypted volumes) from `
 - `id` (String) The ID of this resource.
 - `secure_boot_certificates` (Attributes List) (see [below for nested schema](#nestedatt--secure_boot_certificates))
 - `secure_boot_enabled` (Boolean)
+- `secure_boot_pending_enrollment` (Attributes) Secure Boot certificate waiting for manual enrollment in firmware setup when firmware dropped a runtime EFI variable update. (see [below for nested schema](#nestedatt--secure_boot_pending_enrollment))
 - `system_state_is_trusted` (Boolean)
 - `system_state_status` (String)
 - `tpm_public_key` (String)
@@ -44,4 +45,15 @@ Read-Only:
 - `fingerprint` (String)
 - `issuer` (String)
 - `subject` (String)
+- `type` (String)
+
+
+<a id="nestedatt--secure_boot_pending_enrollment"></a>
+### Nested Schema for `secure_boot_pending_enrollment`
+
+Read-Only:
+
+- `file` (String)
+- `fingerprint` (String)
+- `signature_guid` (String)
 - `type` (String)
