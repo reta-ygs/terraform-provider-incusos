@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -24,8 +25,15 @@ var (
 	_ resource.ResourceWithValidateConfig = (*applicationResource)(nil)
 )
 
+const (
+	defaultApplicationPollInterval = 500 * time.Millisecond
+	defaultApplicationPollTimeout  = 30 * time.Second
+)
+
 type applicationResource struct {
-	client *client.Client
+	client       *client.Client
+	pollInterval time.Duration
+	pollTimeout  time.Duration
 }
 
 type applicationModel struct {
@@ -57,6 +65,16 @@ type applicationIncusLXCFSModel struct {
 
 func isIncusApplication(name string) bool {
 	return name == "incus" || strings.HasPrefix(name, "incus-")
+}
+
+func validateIncusConfig(name string, hasIncus bool, diags *diag.Diagnostics) {
+	if hasIncus && !isIncusApplication(name) {
+		diags.AddAttributeError(
+			path.Root("incus"),
+			"Invalid Incus application configuration",
+			fmt.Sprintf("The `incus` attribute can only be set when `name` is `incus` or an `incus-*` edition, got %q.", name),
+		)
+	}
 }
 
 func NewApplicationResource() resource.Resource {
@@ -150,19 +168,19 @@ func (r *applicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 }
 
 func (r *applicationResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var config applicationModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	var name types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("name"), &name)...)
+	var incus types.Object
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("incus"), &incus)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	if !config.Name.IsNull() && !config.Name.IsUnknown() && config.Incus != nil && !isIncusApplication(config.Name.ValueString()) {
-		resp.Diagnostics.AddAttributeError(
-			path.Root("incus"),
-			"Invalid Incus application configuration",
-			fmt.Sprintf("The `incus` attribute can only be set when `name` is `incus` or an `incus-*` edition, got %q.", config.Name.ValueString()),
-		)
+	if name.IsNull() || name.IsUnknown() || incus.IsNull() || incus.IsUnknown() {
+		return
 	}
+
+	validateIncusConfig(name.ValueString(), true, &resp.Diagnostics)
 }
 
 func (r *applicationResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -177,6 +195,11 @@ func (r *applicationResource) Create(ctx context.Context, req resource.CreateReq
 	}
 
 	name := plan.Name.ValueString()
+	validateIncusConfig(name, plan.Incus != nil, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	adoptedPrimary := false
 	if err := r.client.InstallApplication(ctx, name); err != nil {
 		if !client.IsConflict(err) {
@@ -216,6 +239,11 @@ func (r *applicationResource) Create(ctx context.Context, req resource.CreateReq
 
 				return
 			}
+			if err := r.waitForIncusConfig(ctx, name, desired.Config); err != nil {
+				resp.Diagnostics.AddError("Failed to confirm application configuration", err.Error())
+
+				return
+			}
 		}
 	} else {
 		desired := plan.toAPI()
@@ -235,6 +263,13 @@ func (r *applicationResource) Create(ctx context.Context, req resource.CreateReq
 				resp.Diagnostics.AddError("Failed to configure application", err.Error())
 
 				return
+			}
+			if adoptedPrimary {
+				if err := r.waitForApplicationConfig(ctx, name, desired.Config); err != nil {
+					resp.Diagnostics.AddError("Failed to confirm application configuration", err.Error())
+
+					return
+				}
 			}
 		}
 	}
@@ -274,21 +309,44 @@ func (r *applicationResource) Read(ctx context.Context, req resource.ReadRequest
 func (r *applicationResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan applicationModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	var state applicationModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	name := plan.Name.ValueString()
-	var err error
-	if isIncusApplication(name) {
-		err = r.client.UpdateApplicationIncus(ctx, name, plan.toIncusAPI())
-	} else {
-		err = r.client.UpdateApplication(ctx, name, plan.toAPI())
-	}
-	if err != nil {
-		resp.Diagnostics.AddError("Failed to update application", err.Error())
-
+	validateIncusConfig(name, plan.Incus != nil, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	if isIncusApplication(name) {
+		desired := plan.toIncusAPI()
+		if err := r.client.UpdateApplicationIncus(ctx, name, desired); err != nil {
+			resp.Diagnostics.AddError("Failed to update application", err.Error())
+
+			return
+		}
+		if err := r.waitForIncusConfig(ctx, name, desired.Config); err != nil {
+			resp.Diagnostics.AddError("Failed to confirm application configuration", err.Error())
+
+			return
+		}
+	} else {
+		desired := plan.toAPI()
+		if err := r.client.UpdateApplication(ctx, name, desired); err != nil {
+			resp.Diagnostics.AddError("Failed to update application", err.Error())
+
+			return
+		}
+		if state.IsPrimary.ValueBool() {
+			if err := r.waitForApplicationConfig(ctx, name, desired.Config); err != nil {
+				resp.Diagnostics.AddError("Failed to confirm application configuration", err.Error())
+
+				return
+			}
+		}
 	}
 
 	r.readIntoModel(ctx, &plan, &resp.Diagnostics)
@@ -436,4 +494,84 @@ func (r *applicationResource) readIntoModel(ctx context.Context, model *applicat
 	model.AvailableVersions = stringSliceToList(ctx, res.State.AvailableVersions, false, diags)
 
 	return true
+}
+
+func (r *applicationResource) getPollInterval() time.Duration {
+	if r.pollInterval > 0 {
+		return r.pollInterval
+	}
+
+	return defaultApplicationPollInterval
+}
+
+func (r *applicationResource) getPollTimeout() time.Duration {
+	if r.pollTimeout > 0 {
+		return r.pollTimeout
+	}
+
+	return defaultApplicationPollTimeout
+}
+
+// waitForIncusConfig polls GET /1.0/applications/{name} until the server reports the
+// submitted configuration. IncusOS applies PUT updates for primary applications
+// asynchronously after a 1-second delay and restarts the daemon, so an immediate GET
+// can return stale state or a transient error.
+func (r *applicationResource) waitForIncusConfig(ctx context.Context, name string, desired osapi.ApplicationIncusConfig) error {
+	return r.waitForConfig(ctx, name, func(ctx context.Context) (bool, error) {
+		res, err := r.client.GetApplicationIncus(ctx, name)
+		if err != nil {
+			return false, err
+		}
+
+		return res.Config == desired, nil
+	})
+}
+
+func (r *applicationResource) waitForApplicationConfig(ctx context.Context, name string, desired osapi.ApplicationConfig) error {
+	return r.waitForConfig(ctx, name, func(ctx context.Context) (bool, error) {
+		res, err := r.client.GetApplication(ctx, name)
+		if err != nil {
+			return false, err
+		}
+
+		return res.Config == desired, nil
+	})
+}
+
+func (r *applicationResource) waitForConfig(ctx context.Context, name string, check func(context.Context) (bool, error)) error {
+	deadline := time.Now().Add(r.getPollTimeout())
+	interval := r.getPollInterval()
+
+	var lastErr error
+	for {
+		matched, err := check(ctx)
+		if err == nil {
+			if matched {
+				return nil
+			}
+			lastErr = nil
+		} else if client.IsNotFound(err) || ctx.Err() != nil {
+			return err
+		} else {
+			lastErr = err
+		}
+
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			if lastErr != nil {
+				return fmt.Errorf("timed out waiting for %q configuration to be applied (last error: %w)", name, lastErr)
+			}
+
+			return fmt.Errorf("timed out waiting for %q configuration to be applied", name)
+		}
+
+		timer := time.NewTimer(min(interval, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
