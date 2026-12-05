@@ -26,4 +26,4 @@ Manages IncusOS system security configuration (`/1.0/system/security`), includin
 - `secure_boot_enabled` (Boolean) Whether Secure Boot is enabled.
 - `system_state_is_trusted` (Boolean) Whether the system state is currently trusted.
 - `system_state_status` (String) Current system security state status.
-- `tpm_status` (String) Current TPM status (`ok`, `pcr mismatch`, `swtpm`).
+- `tpm_status` (String) Current TPM status (`ok`, `pending reboot`, `pcr mismatch`, `swtpm`).
