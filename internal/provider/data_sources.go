@@ -245,11 +245,14 @@ func (d *systemSecurityDataSource) Schema(_ context.Context, _ datasource.Schema
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Reads IncusOS system security state (Secure Boot, TPM, encrypted volumes) from `GET /1.0/system/security`.",
 		Attributes: map[string]schema.Attribute{
-			"id":                                 schema.StringAttribute{Computed: true},
-			"secure_boot_enabled":                schema.BoolAttribute{Computed: true},
-			"system_state_is_trusted":            schema.BoolAttribute{Computed: true},
-			"system_state_status":                schema.StringAttribute{Computed: true},
-			"tpm_status":                         schema.StringAttribute{Computed: true},
+			"id":                      schema.StringAttribute{Computed: true},
+			"secure_boot_enabled":     schema.BoolAttribute{Computed: true},
+			"system_state_is_trusted": schema.BoolAttribute{Computed: true},
+			"system_state_status":     schema.StringAttribute{Computed: true},
+			"tpm_status": schema.StringAttribute{
+				MarkdownDescription: "Current TPM status (`ok`, `pending reboot`, `pcr mismatch`, `swtpm`).",
+				Computed:            true,
+			},
 			"tpm_public_key":                     schema.StringAttribute{Computed: true},
 			"encryption_recovery_keys_retrieved": schema.BoolAttribute{Computed: true},
 			"encrypted_volumes": schema.ListNestedAttribute{
