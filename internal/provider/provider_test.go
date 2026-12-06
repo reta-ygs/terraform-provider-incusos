@@ -104,6 +104,13 @@ resource "incusos_system_network" "this" {
       roles             = ["management"]
       mtu               = 1500
       lldp_receive_only = true
+      ethernet = {
+        disable_energy_efficient = true
+        disable_gro              = true
+        disable_gso              = true
+        disable_ipv4_tso         = true
+        disable_ipv6_tso         = true
+      }
     }
   ]
 
@@ -176,6 +183,11 @@ resource "incusos_system_fallback_listener" "this" {
 					resource.TestCheckResourceAttr("incusos_system_network.this", "time.timezone", "Asia/Tokyo"),
 					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.lldp_receive_only", "true"),
 					resource.TestCheckResourceAttr("incusos_system_network.this", "bonds.0.lldp_receive_only", "true"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.ethernet.disable_energy_efficient", "true"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.ethernet.disable_gro", "true"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.ethernet.disable_gso", "true"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.ethernet.disable_ipv4_tso", "true"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.ethernet.disable_ipv6_tso", "true"),
 					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.arc_max_size", "8GiB"),
 					resource.TestCheckResourceAttr("incusos_system_kernel.this", "clock_source", "tsc"),
 					resource.TestCheckResourceAttr("incusos_system_logging.this", "syslog.address", "192.0.2.50:514"),
