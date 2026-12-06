@@ -100,6 +100,24 @@ type systemNetworkBridgeModel struct {
 	STP                      types.Bool `tfsdk:"stp"`
 }
 
+type systemNetworkEthernetModel struct {
+	Advertise              types.List   `tfsdk:"advertise"`
+	DisableEnergyEfficient types.Bool   `tfsdk:"disable_energy_efficient"`
+	DisableGRO             types.Bool   `tfsdk:"disable_gro"`
+	DisableGSO             types.Bool   `tfsdk:"disable_gso"`
+	DisableIPv4TSO         types.Bool   `tfsdk:"disable_ipv4_tso"`
+	DisableIPv6TSO         types.Bool   `tfsdk:"disable_ipv6_tso"`
+	HalfDuplex             types.Bool   `tfsdk:"half_duplex"`
+	RxBufferSize           types.String `tfsdk:"rx_buffer_size"`
+	RxJumboBufferSize      types.String `tfsdk:"rx_jumbo_buffer_size"`
+	RxMiniBufferSize       types.String `tfsdk:"rx_mini_buffer_size"`
+	Speed                  types.Int64  `tfsdk:"speed"`
+	TxBufferSize           types.String `tfsdk:"tx_buffer_size"`
+	WakeOnLAN              types.Bool   `tfsdk:"wakeonlan"`
+	WakeOnLANModes         types.List   `tfsdk:"wakeonlan_modes"`
+	WakeOnLANPassword      types.String `tfsdk:"wakeonlan_password"`
+}
+
 type systemNetworkInterfaceModel struct {
 	Name              types.String                     `tfsdk:"name"`
 	Hwaddr            types.String                     `tfsdk:"hwaddr"`
@@ -112,6 +130,7 @@ type systemNetworkInterfaceModel struct {
 	StrictHwaddr      types.Bool                       `tfsdk:"strict_hwaddr"`
 	VLANTags          types.List                       `tfsdk:"vlan_tags"`
 	Bridge            *systemNetworkBridgeModel        `tfsdk:"bridge"`
+	Ethernet          *systemNetworkEthernetModel      `tfsdk:"ethernet"`
 	Routes            []systemNetworkRouteModel        `tfsdk:"routes"`
 	FirewallRules     []systemNetworkFirewallRuleModel `tfsdk:"firewall_rules"`
 }
@@ -140,6 +159,7 @@ type systemNetworkBondModel struct {
 	VLANTags          types.List                       `tfsdk:"vlan_tags"`
 	Options           *systemNetworkBondOptionsModel   `tfsdk:"options"`
 	Bridge            *systemNetworkBridgeModel        `tfsdk:"bridge"`
+	Ethernet          *systemNetworkEthernetModel      `tfsdk:"ethernet"`
 	Routes            []systemNetworkRouteModel        `tfsdk:"routes"`
 	FirewallRules     []systemNetworkFirewallRuleModel `tfsdk:"firewall_rules"`
 }
@@ -218,6 +238,29 @@ func networkBridgeAttr() schema.SingleNestedAttribute {
 		Attributes: map[string]schema.Attribute{
 			"disable_multicast_snooping": schema.BoolAttribute{Optional: true},
 			"stp":                        schema.BoolAttribute{Optional: true},
+		},
+	}
+}
+
+func networkEthernetAttr() schema.SingleNestedAttribute {
+	return schema.SingleNestedAttribute{
+		Optional: true,
+		Attributes: map[string]schema.Attribute{
+			"advertise":                schema.ListAttribute{ElementType: types.StringType, Optional: true},
+			"disable_energy_efficient": schema.BoolAttribute{Optional: true},
+			"disable_gro":              schema.BoolAttribute{Optional: true},
+			"disable_gso":              schema.BoolAttribute{Optional: true},
+			"disable_ipv4_tso":         schema.BoolAttribute{Optional: true},
+			"disable_ipv6_tso":         schema.BoolAttribute{Optional: true},
+			"half_duplex":              schema.BoolAttribute{Optional: true},
+			"rx_buffer_size":           schema.StringAttribute{Optional: true},
+			"rx_jumbo_buffer_size":     schema.StringAttribute{Optional: true},
+			"rx_mini_buffer_size":      schema.StringAttribute{Optional: true},
+			"speed":                    schema.Int64Attribute{Optional: true},
+			"tx_buffer_size":           schema.StringAttribute{Optional: true},
+			"wakeonlan":                schema.BoolAttribute{Optional: true},
+			"wakeonlan_modes":          schema.ListAttribute{ElementType: types.StringType, Optional: true},
+			"wakeonlan_password":       schema.StringAttribute{Optional: true, Sensitive: true},
 		},
 	}
 }
@@ -311,6 +354,7 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 						"strict_hwaddr":       schema.BoolAttribute{Optional: true},
 						"vlan_tags":           schema.ListAttribute{ElementType: types.Int64Type, Optional: true},
 						"bridge":              networkBridgeAttr(),
+						"ethernet":            networkEthernetAttr(),
 						"routes":              networkRoutesAttr(),
 						"firewall_rules":      networkFirewallRulesAttr(),
 					},
@@ -344,6 +388,7 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 							},
 						},
 						"bridge":         networkBridgeAttr(),
+						"ethernet":       networkEthernetAttr(),
 						"routes":         networkRoutesAttr(),
 						"firewall_rules": networkFirewallRulesAttr(),
 					},
@@ -691,6 +736,54 @@ func bridgeFromAPI(b *osapi.SystemNetworkBridge, prev *systemNetworkBridgeModel)
 	}
 }
 
+func ethernetToAPI(ctx context.Context, e *systemNetworkEthernetModel, diags *diag.Diagnostics) *osapi.SystemNetworkEthernet {
+	if e == nil {
+		return nil
+	}
+
+	return &osapi.SystemNetworkEthernet{
+		Advertise:              listToStringSlice(ctx, e.Advertise, diags),
+		DisableEnergyEfficient: e.DisableEnergyEfficient.ValueBool(),
+		DisableGRO:             e.DisableGRO.ValueBool(),
+		DisableGSO:             e.DisableGSO.ValueBool(),
+		DisableIPv4TSO:         e.DisableIPv4TSO.ValueBool(),
+		DisableIPv6TSO:         e.DisableIPv6TSO.ValueBool(),
+		HalfDuplex:             e.HalfDuplex.ValueBool(),
+		RxBufferSize:           e.RxBufferSize.ValueString(),
+		RxJumboBufferSize:      e.RxJumboBufferSize.ValueString(),
+		RxMiniBufferSize:       e.RxMiniBufferSize.ValueString(),
+		Speed:                  int(e.Speed.ValueInt64()),
+		TxBufferSize:           e.TxBufferSize.ValueString(),
+		WakeOnLAN:              e.WakeOnLAN.ValueBool(),
+		WakeOnLANModes:         listToStringSlice(ctx, e.WakeOnLANModes, diags),
+		WakeOnLANPassword:      e.WakeOnLANPassword.ValueString(),
+	}
+}
+
+func ethernetFromAPI(ctx context.Context, e *osapi.SystemNetworkEthernet, prev *systemNetworkEthernetModel, diags *diag.Diagnostics) *systemNetworkEthernetModel {
+	if e == nil {
+		return nil
+	}
+
+	return &systemNetworkEthernetModel{
+		Advertise:              stringSliceToList(ctx, e.Advertise, prev == nil || prev.Advertise.IsNull(), diags),
+		DisableEnergyEfficient: boolValueOrNull(e.DisableEnergyEfficient, prev == nil || prev.DisableEnergyEfficient.IsNull()),
+		DisableGRO:             boolValueOrNull(e.DisableGRO, prev == nil || prev.DisableGRO.IsNull()),
+		DisableGSO:             boolValueOrNull(e.DisableGSO, prev == nil || prev.DisableGSO.IsNull()),
+		DisableIPv4TSO:         boolValueOrNull(e.DisableIPv4TSO, prev == nil || prev.DisableIPv4TSO.IsNull()),
+		DisableIPv6TSO:         boolValueOrNull(e.DisableIPv6TSO, prev == nil || prev.DisableIPv6TSO.IsNull()),
+		HalfDuplex:             boolValueOrNull(e.HalfDuplex, prev == nil || prev.HalfDuplex.IsNull()),
+		RxBufferSize:           stringValueOrNull(e.RxBufferSize, prev == nil || prev.RxBufferSize.IsNull()),
+		RxJumboBufferSize:      stringValueOrNull(e.RxJumboBufferSize, prev == nil || prev.RxJumboBufferSize.IsNull()),
+		RxMiniBufferSize:       stringValueOrNull(e.RxMiniBufferSize, prev == nil || prev.RxMiniBufferSize.IsNull()),
+		Speed:                  intValueOrNull(e.Speed, prev == nil || prev.Speed.IsNull()),
+		TxBufferSize:           stringValueOrNull(e.TxBufferSize, prev == nil || prev.TxBufferSize.IsNull()),
+		WakeOnLAN:              boolValueOrNull(e.WakeOnLAN, prev == nil || prev.WakeOnLAN.IsNull()),
+		WakeOnLANModes:         stringSliceToList(ctx, e.WakeOnLANModes, prev == nil || prev.WakeOnLANModes.IsNull(), diags),
+		WakeOnLANPassword:      stringValueOrNull(e.WakeOnLANPassword, prev == nil || prev.WakeOnLANPassword.IsNull()),
+	}
+}
+
 func (m *systemNetworkModel) toAPI(ctx context.Context, diags *diag.Diagnostics) osapi.SystemNetwork {
 	cfg := &osapi.SystemNetworkConfig{
 		ConfirmationTimeout:        m.ConfirmationTimeout.ValueString(),
@@ -754,6 +847,7 @@ func (m *systemNetworkModel) toAPI(ctx context.Context, diags *diag.Diagnostics)
 			StrictHwaddr:      iface.StrictHwaddr.ValueBool(),
 			VLANTags:          listToIntSlice(ctx, iface.VLANTags, diags),
 			Bridge:            bridgeToAPI(iface.Bridge),
+			Ethernet:          ethernetToAPI(ctx, iface.Ethernet, diags),
 			Routes:            routesToAPI(iface.Routes),
 			FirewallRules:     fwRulesToAPI(iface.FirewallRules),
 		})
@@ -773,6 +867,7 @@ func (m *systemNetworkModel) toAPI(ctx context.Context, diags *diag.Diagnostics)
 			RequiredForOnline: bond.RequiredForOnline.ValueString(),
 			VLANTags:          listToIntSlice(ctx, bond.VLANTags, diags),
 			Bridge:            bridgeToAPI(bond.Bridge),
+			Ethernet:          ethernetToAPI(ctx, bond.Ethernet, diags),
 			Routes:            routesToAPI(bond.Routes),
 			FirewallRules:     fwRulesToAPI(bond.FirewallRules),
 		}
@@ -930,10 +1025,12 @@ func (r *systemNetworkResource) readIntoModel(ctx context.Context, model *system
 			}
 
 			var prevBridge *systemNetworkBridgeModel
+			var prevEthernet *systemNetworkEthernetModel
 			var prevRoutes []systemNetworkRouteModel
 			var prevFW []systemNetworkFirewallRuleModel
 			if prev != nil {
 				prevBridge = prev.Bridge
+				prevEthernet = prev.Ethernet
 				prevRoutes = prev.Routes
 				prevFW = prev.FirewallRules
 			}
@@ -950,6 +1047,7 @@ func (r *systemNetworkResource) readIntoModel(ctx context.Context, model *system
 				StrictHwaddr:      boolValueOrNull(iface.StrictHwaddr, prev == nil || prev.StrictHwaddr.IsNull()),
 				VLANTags:          intSliceToList(ctx, iface.VLANTags, prev == nil || prev.VLANTags.IsNull(), diags),
 				Bridge:            bridgeFromAPI(iface.Bridge, prevBridge),
+				Ethernet:          ethernetFromAPI(ctx, iface.Ethernet, prevEthernet, diags),
 				Routes:            routesFromAPI(iface.Routes, prevRoutes),
 				FirewallRules:     fwRulesFromAPI(iface.FirewallRules, prevFW),
 			})
@@ -971,11 +1069,13 @@ func (r *systemNetworkResource) readIntoModel(ctx context.Context, model *system
 			}
 
 			var prevBridge *systemNetworkBridgeModel
+			var prevEthernet *systemNetworkEthernetModel
 			var prevRoutes []systemNetworkRouteModel
 			var prevFW []systemNetworkFirewallRuleModel
 			var prevOpts *systemNetworkBondOptionsModel
 			if prev != nil {
 				prevBridge = prev.Bridge
+				prevEthernet = prev.Ethernet
 				prevRoutes = prev.Routes
 				prevFW = prev.FirewallRules
 				prevOpts = prev.Options
@@ -1008,6 +1108,7 @@ func (r *systemNetworkResource) readIntoModel(ctx context.Context, model *system
 				VLANTags:          intSliceToList(ctx, bond.VLANTags, prev == nil || prev.VLANTags.IsNull(), diags),
 				Options:           opts,
 				Bridge:            bridgeFromAPI(bond.Bridge, prevBridge),
+				Ethernet:          ethernetFromAPI(ctx, bond.Ethernet, prevEthernet, diags),
 				Routes:            routesFromAPI(bond.Routes, prevRoutes),
 				FirewallRules:     fwRulesFromAPI(bond.FirewallRules, prevFW),
 			})

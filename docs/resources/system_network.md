@@ -45,6 +45,7 @@ Optional:
 
 - `addresses` (List of String)
 - `bridge` (Attributes) (see [below for nested schema](#nestedatt--bonds--bridge))
+- `ethernet` (Attributes) (see [below for nested schema](#nestedatt--bonds--ethernet))
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--bonds--firewall_rules))
 - `hwaddr` (String)
 - `lldp` (Boolean)
@@ -64,6 +65,28 @@ Optional:
 
 - `disable_multicast_snooping` (Boolean)
 - `stp` (Boolean)
+
+
+<a id="nestedatt--bonds--ethernet"></a>
+### Nested Schema for `bonds.ethernet`
+
+Optional:
+
+- `advertise` (List of String)
+- `disable_energy_efficient` (Boolean)
+- `disable_gro` (Boolean)
+- `disable_gso` (Boolean)
+- `disable_ipv4_tso` (Boolean)
+- `disable_ipv6_tso` (Boolean)
+- `half_duplex` (Boolean)
+- `rx_buffer_size` (String)
+- `rx_jumbo_buffer_size` (String)
+- `rx_mini_buffer_size` (String)
+- `speed` (Number)
+- `tx_buffer_size` (String)
+- `wakeonlan` (Boolean)
+- `wakeonlan_modes` (List of String)
+- `wakeonlan_password` (String, Sensitive)
 
 
 <a id="nestedatt--bonds--firewall_rules"></a>
@@ -132,6 +155,7 @@ Optional:
 
 - `addresses` (List of String)
 - `bridge` (Attributes) (see [below for nested schema](#nestedatt--interfaces--bridge))
+- `ethernet` (Attributes) (see [below for nested schema](#nestedatt--interfaces--ethernet))
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--interfaces--firewall_rules))
 - `lldp` (Boolean)
 - `lldp_receive_only` (Boolean)
@@ -149,6 +173,28 @@ Optional:
 
 - `disable_multicast_snooping` (Boolean)
 - `stp` (Boolean)
+
+
+<a id="nestedatt--interfaces--ethernet"></a>
+### Nested Schema for `interfaces.ethernet`
+
+Optional:
+
+- `advertise` (List of String)
+- `disable_energy_efficient` (Boolean)
+- `disable_gro` (Boolean)
+- `disable_gso` (Boolean)
+- `disable_ipv4_tso` (Boolean)
+- `disable_ipv6_tso` (Boolean)
+- `half_duplex` (Boolean)
+- `rx_buffer_size` (String)
+- `rx_jumbo_buffer_size` (String)
+- `rx_mini_buffer_size` (String)
+- `speed` (Number)
+- `tx_buffer_size` (String)
+- `wakeonlan` (Boolean)
+- `wakeonlan_modes` (List of String)
+- `wakeonlan_password` (String, Sensitive)
 
 
 <a id="nestedatt--interfaces--firewall_rules"></a>
