@@ -18,6 +18,7 @@ Manages IncusOS system power management configuration (`/1.0/system/power`).
 ### Optional
 
 - `cpu_energy_performance_preference` (String) CPU energy performance preference (e.g., `balance_performance`, `power`).
+- `cpu_frequency_boosting` (String) CPU frequency boosting setting (`enabled` or `disabled`), such as Intel Turbo Boost or AMD Core Performance Boost. Only supported on systems with frequency boosting control.
 - `cpu_scaling_governor` (String) CPU frequency scaling governor (e.g., `performance`, `powersave`).
 - `screen_blank_timeout` (Number) Console screen blanking timeout in minutes without keyboard input (0 to 60; 0 disables blanking).
 
@@ -25,5 +26,6 @@ Manages IncusOS system power management configuration (`/1.0/system/power`).
 
 - `cpu_available_governors` (List of String) Available CPU scaling governors reported by the host.
 - `cpu_available_preferences` (List of String) Available CPU energy performance preferences reported by the host.
+- `cpu_frequency_boosting_state` (String) Active CPU frequency boosting state reported by the host (`enabled`, `disabled`, or empty when unsupported).
 - `cpu_scaling_driver` (String) Active CPU scaling driver reported by the host.
 - `id` (String) The ID of this resource.

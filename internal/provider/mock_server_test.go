@@ -153,6 +153,7 @@ func newMockIncusOSServer(t *testing.T) *mockIncusOSServer {
 					ScalingAvailableGovernors:             []string{"performance", "powersave"},
 					EnergyPerformancePreference:           "balance_performance",
 					EnergyPerformanceAvailablePreferences: []string{"performance", "balance_performance", "power"},
+					FrequencyBoosting:                     "enabled",
 				},
 			},
 		},
@@ -458,6 +459,13 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var req osapi.SystemPower
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Config.CPU != nil && req.Config.CPU.FrequencyBoosting != "" {
+			if req.Config.CPU.FrequencyBoosting != "enabled" && req.Config.CPU.FrequencyBoosting != "disabled" {
+				writeError(w, http.StatusBadRequest, `invalid power configuration: frequency boosting must be "enabled" or "disabled"`)
+				return
+			}
+			m.power.State.CPU.FrequencyBoosting = req.Config.CPU.FrequencyBoosting
+		}
 		if req.Config.Screen != nil {
 			if req.Config.Screen.BlankTimeout < 0 || req.Config.Screen.BlankTimeout > 60 {
 				w.Header().Set("Content-Type", "application/json")

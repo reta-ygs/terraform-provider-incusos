@@ -31,6 +31,7 @@ type systemUpdateModel struct {
 	Channel            types.String                      `tfsdk:"channel"`
 	CheckFrequency     types.String                      `tfsdk:"check_frequency"`
 	MaintenanceWindows []systemUpdateMaintenanceWinModel `tfsdk:"maintenance_windows"`
+	SkipStartupCheck   types.Bool                        `tfsdk:"skip_startup_check"`
 	Status             types.String                      `tfsdk:"status"`
 	NeedsReboot        types.Bool                        `tfsdk:"needs_reboot"`
 }
@@ -107,6 +108,12 @@ func (r *systemUpdateResource) Schema(_ context.Context, _ resource.SchemaReques
 						},
 					},
 				},
+			},
+			"skip_startup_check": schema.BoolAttribute{
+				MarkdownDescription: "Skip checking for updates at boot; the first check occurs after `check_frequency` has elapsed. Always checked at boot when no primary application is installed.",
+				Optional:            true,
+				Computed:            true,
+				Default:             booldefault.StaticBool(false),
 			},
 			"status": schema.StringAttribute{
 				MarkdownDescription: "Current update daemon status.",
@@ -208,6 +215,7 @@ func (m *systemUpdateModel) toAPI() osapi.SystemUpdate {
 			Channel:            m.Channel.ValueString(),
 			CheckFrequency:     m.CheckFrequency.ValueString(),
 			MaintenanceWindows: mws,
+			SkipStartupCheck:   m.SkipStartupCheck.ValueBool(),
 		},
 	}
 }
@@ -224,6 +232,7 @@ func (r *systemUpdateResource) readIntoModel(ctx context.Context, model *systemU
 	model.AutoReboot = types.BoolValue(res.Config.AutoReboot)
 	model.Channel = types.StringValue(res.Config.Channel)
 	model.CheckFrequency = types.StringValue(res.Config.CheckFrequency)
+	model.SkipStartupCheck = types.BoolValue(res.Config.SkipStartupCheck)
 	model.Status = types.StringValue(res.State.Status)
 	model.NeedsReboot = types.BoolValue(res.State.NeedsReboot)
 

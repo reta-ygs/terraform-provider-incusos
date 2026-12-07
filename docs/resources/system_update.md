@@ -24,6 +24,7 @@ Manages IncusOS system update policy (`/1.0/system/update`).
 
 - `auto_reboot` (Boolean) Automatically reboot when an OS update requires a reboot.
 - `maintenance_windows` (Attributes List) Optional maintenance windows during which updates may be checked and applied. (see [below for nested schema](#nestedatt--maintenance_windows))
+- `skip_startup_check` (Boolean) Skip checking for updates at boot; the first check occurs after `check_frequency` has elapsed. Always checked at boot when no primary application is installed.
 
 ### Read-Only
 

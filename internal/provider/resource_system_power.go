@@ -27,9 +27,11 @@ type systemPowerModel struct {
 	ID                             types.String `tfsdk:"id"`
 	CPUScalingGovernor             types.String `tfsdk:"cpu_scaling_governor"`
 	CPUEnergyPerformancePreference types.String `tfsdk:"cpu_energy_performance_preference"`
+	CPUFrequencyBoosting           types.String `tfsdk:"cpu_frequency_boosting"`
 	CPUScalingDriver               types.String `tfsdk:"cpu_scaling_driver"`
 	CPUAvailableGovernors          types.List   `tfsdk:"cpu_available_governors"`
 	CPUAvailablePreferences        types.List   `tfsdk:"cpu_available_preferences"`
+	CPUFrequencyBoostingState      types.String `tfsdk:"cpu_frequency_boosting_state"`
 	ScreenBlankTimeout             types.Int64  `tfsdk:"screen_blank_timeout"`
 }
 
@@ -59,6 +61,10 @@ func (r *systemPowerResource) Schema(_ context.Context, _ resource.SchemaRequest
 				MarkdownDescription: "CPU energy performance preference (e.g., `balance_performance`, `power`).",
 				Optional:            true,
 			},
+			"cpu_frequency_boosting": schema.StringAttribute{
+				MarkdownDescription: "CPU frequency boosting setting (`enabled` or `disabled`), such as Intel Turbo Boost or AMD Core Performance Boost. Only supported on systems with frequency boosting control.",
+				Optional:            true,
+			},
 			"cpu_scaling_driver": schema.StringAttribute{
 				MarkdownDescription: "Active CPU scaling driver reported by the host.",
 				Computed:            true,
@@ -71,6 +77,10 @@ func (r *systemPowerResource) Schema(_ context.Context, _ resource.SchemaRequest
 			"cpu_available_preferences": schema.ListAttribute{
 				MarkdownDescription: "Available CPU energy performance preferences reported by the host.",
 				ElementType:         types.StringType,
+				Computed:            true,
+			},
+			"cpu_frequency_boosting_state": schema.StringAttribute{
+				MarkdownDescription: "Active CPU frequency boosting state reported by the host (`enabled`, `disabled`, or empty when unsupported).",
 				Computed:            true,
 			},
 			"screen_blank_timeout": schema.Int64Attribute{
@@ -154,10 +164,11 @@ func (r *systemPowerResource) ImportState(ctx context.Context, req resource.Impo
 
 func (m *systemPowerModel) toAPI() osapi.SystemPower {
 	out := osapi.SystemPower{}
-	if !m.CPUScalingGovernor.IsNull() || !m.CPUEnergyPerformancePreference.IsNull() {
+	if !m.CPUScalingGovernor.IsNull() || !m.CPUEnergyPerformancePreference.IsNull() || !m.CPUFrequencyBoosting.IsNull() {
 		out.Config.CPU = &osapi.SystemPowerConfigCPU{
 			ScalingGovernor:             m.CPUScalingGovernor.ValueString(),
 			EnergyPerformancePreference: m.CPUEnergyPerformancePreference.ValueString(),
+			FrequencyBoosting:           m.CPUFrequencyBoosting.ValueString(),
 		}
 	}
 
@@ -182,9 +193,11 @@ func (r *systemPowerResource) readIntoModel(ctx context.Context, model *systemPo
 	if res.Config.CPU != nil {
 		model.CPUScalingGovernor = stringValueOrNull(res.Config.CPU.ScalingGovernor, model.CPUScalingGovernor.IsNull())
 		model.CPUEnergyPerformancePreference = stringValueOrNull(res.Config.CPU.EnergyPerformancePreference, model.CPUEnergyPerformancePreference.IsNull())
+		model.CPUFrequencyBoosting = stringValueOrNull(res.Config.CPU.FrequencyBoosting, model.CPUFrequencyBoosting.IsNull())
 	} else {
 		model.CPUScalingGovernor = types.StringNull()
 		model.CPUEnergyPerformancePreference = types.StringNull()
+		model.CPUFrequencyBoosting = types.StringNull()
 	}
 
 	if res.Config.Screen != nil {
@@ -196,4 +209,5 @@ func (r *systemPowerResource) readIntoModel(ctx context.Context, model *systemPo
 	model.CPUScalingDriver = types.StringValue(res.State.CPU.ScalingDriver)
 	model.CPUAvailableGovernors = stringSliceToList(ctx, res.State.CPU.ScalingAvailableGovernors, false, diags)
 	model.CPUAvailablePreferences = stringSliceToList(ctx, res.State.CPU.EnergyPerformanceAvailablePreferences, false, diags)
+	model.CPUFrequencyBoostingState = types.StringValue(res.State.CPU.FrequencyBoosting)
 }

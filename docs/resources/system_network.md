@@ -51,7 +51,7 @@ Optional:
 - `lldp` (Boolean)
 - `lldp_receive_only` (Boolean)
 - `members` (List of String)
-- `mtu` (Number)
+- `mtu` (Number) Bond MTU (up to `16384`). Defaults to `1500` when unset.
 - `options` (Attributes) (see [below for nested schema](#nestedatt--bonds--options))
 - `required_for_online` (String)
 - `roles` (List of String)
@@ -159,7 +159,7 @@ Optional:
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--interfaces--firewall_rules))
 - `lldp` (Boolean)
 - `lldp_receive_only` (Boolean)
-- `mtu` (Number)
+- `mtu` (Number) Interface MTU (up to `16384`). Defaults to `1500` when unset.
 - `required_for_online` (String)
 - `roles` (List of String)
 - `routes` (Attributes List) (see [below for nested schema](#nestedatt--interfaces--routes))
@@ -281,7 +281,7 @@ Optional:
 
 - `addresses` (List of String)
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--vlans--firewall_rules))
-- `mtu` (Number)
+- `mtu` (Number) VLAN MTU (up to `16384`; cannot exceed the parent interface or bond MTU). Defaults to `1500` when unset.
 - `required_for_online` (String)
 - `roles` (List of String)
 - `routes` (Attributes List) (see [below for nested schema](#nestedatt--vlans--routes))
@@ -325,7 +325,7 @@ Optional:
 
 - `addresses` (List of String)
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--wireguard--firewall_rules))
-- `mtu` (Number) Interface MTU. Defaults to `1280` when unset.
+- `mtu` (Number) Interface MTU (up to `16384`). Defaults to `1280` when unset.
 - `peers` (Attributes List) (see [below for nested schema](#nestedatt--wireguard--peers))
 - `port` (Number)
 - `private_key` (String, Sensitive)
