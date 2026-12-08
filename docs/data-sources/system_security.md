@@ -26,7 +26,7 @@ Reads IncusOS system security state (Secure Boot, TPM, encrypted volumes) from `
 - `system_state_is_trusted` (Boolean)
 - `system_state_status` (String)
 - `tpm_public_key` (String)
-- `tpm_status` (String)
+- `tpm_status` (String) Current TPM status (`ok`, `pending reboot`, `pcr mismatch`, `swtpm`).
 
 <a id="nestedatt--encrypted_volumes"></a>
 ### Nested Schema for `encrypted_volumes`

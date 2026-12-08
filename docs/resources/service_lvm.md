@@ -23,6 +23,7 @@ Manages the IncusOS shared LVM (lvmlockd/sanlock) service (`/1.0/services/lvm`).
 
 - `enabled` (Boolean)
 - `io_timeout` (Number)
+- `skip_discards` (Boolean) Do not discard space freed on physical volumes when a logical volume is removed or shrunk. Defaults to `false`.
 - `watchdog_timeout` (Number)
 
 ### Read-Only

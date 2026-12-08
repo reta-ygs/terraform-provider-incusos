@@ -193,10 +193,12 @@ resource "incusos_system_fallback_listener" "this" {
 					resource.TestCheckResourceAttr("incusos_system_logging.this", "syslog.address", "192.0.2.50:514"),
 					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_scaling_governor", "performance"),
 					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_scaling_driver", "amd-pstate-epp"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_frequency_boosting_state", "enabled"),
 					resource.TestCheckResourceAttr("incusos_system_power.this", "screen_blank_timeout", "10"),
 					resource.TestCheckResourceAttr("incusos_system_provider.this", "registered", "true"),
 					resource.TestCheckResourceAttr("incusos_system_security.this", "tpm_status", "ok"),
 					resource.TestCheckResourceAttr("incusos_system_update.this", "channel", "stable"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "false"),
 					resource.TestCheckResourceAttr("incusos_system_fallback_listener.this", "active", "true"),
 				),
 			},
@@ -437,6 +439,7 @@ resource "incusos_service_usbip" "this" {
 					resource.TestCheckResourceAttr("incusos_service_iscsi.this", "initiator_name", "iqn.2026-01.org.incusos:node01"),
 					resource.TestCheckResourceAttr("incusos_service_linstor.this", "listen_address", "192.0.2.10"),
 					resource.TestCheckResourceAttr("incusos_service_lvm.this", "system_id", "1"),
+					resource.TestCheckResourceAttr("incusos_service_lvm.this", "skip_discards", "false"),
 					resource.TestCheckResourceAttr("incusos_service_multipath.this", "automatic_transports.0", "iscsi"),
 					resource.TestCheckResourceAttr("incusos_service_netbird.this", "setup_key", "nb-setup-key"),
 					resource.TestCheckResourceAttr("incusos_service_nvme.this", "host_id", "host-uuid-1"),
@@ -1003,6 +1006,361 @@ resource "incusos_application" "gpu" {
 }
 `,
 				ExpectError: regexp.MustCompile(`Invalid Incus application configuration`),
+			},
+		},
+	})
+}
+
+func TestAccSystemUpdateSkipStartupCheck(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_update" "this" {
+  channel            = "stable"
+  check_frequency    = "6h"
+  skip_startup_check = true
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "true"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_update.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_update" "this" {
+  channel            = "stable"
+  check_frequency    = "6h"
+  skip_startup_check = false
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "false"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccServiceLVMSkipDiscards(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_service_lvm" "this" {
+  enabled       = true
+  system_id     = 1
+  skip_discards = true
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_service_lvm.this", "system_id", "1"),
+					resource.TestCheckResourceAttr("incusos_service_lvm.this", "skip_discards", "true"),
+				),
+			},
+			{
+				ResourceName:      "incusos_service_lvm.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_service_lvm" "this" {
+  enabled       = true
+  system_id     = 1
+  skip_discards = false
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_service_lvm.this", "skip_discards", "false"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemSecurityTPMPendingReboot(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	mock.security.State.TPMStatus = osapi.TPMStatusPendingReboot
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_system_security" "this" {}
+resource "incusos_system_security" "this" {}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.incusos_system_security.this", "tpm_status", "pending reboot"),
+					resource.TestCheckResourceAttr("incusos_system_security.this", "tpm_status", "pending reboot"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemPowerFrequencyBoosting(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_power" "this" {
+  cpu_frequency_boosting = "disabled"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_frequency_boosting", "disabled"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_frequency_boosting_state", "disabled"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_power.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_power" "this" {
+  cpu_frequency_boosting = "enabled"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_frequency_boosting", "enabled"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_frequency_boosting_state", "enabled"),
+				),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_power" "this" {}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("incusos_system_power.this", "cpu_frequency_boosting"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_frequency_boosting_state", "enabled"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemPowerFrequencyBoostingInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_power" "this" {
+  cpu_frequency_boosting = "turbo"
+}
+`,
+				ExpectError: regexp.MustCompile(`must be one of \[enabled, disabled\]`),
+			},
+		},
+	})
+}
+
+func TestAccSystemNetworkLargeMTU(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+      roles     = ["management"]
+      mtu       = 9216
+    }
+  ]
+
+  bonds = [
+    {
+      name    = "bond0"
+      mode    = "802.3ad"
+      members = ["00:11:22:33:44:66"]
+      roles   = ["instances"]
+      mtu     = 16384
+    }
+  ]
+
+  vlans = [
+    {
+      name   = "vlan100"
+      id     = 100
+      parent = "enp1s0"
+      mtu    = 9216
+    }
+  ]
+
+  wireguard = [
+    {
+      name      = "wg0"
+      addresses = ["10.0.0.1/24"]
+      mtu       = 9216
+    }
+  ]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.mtu", "9216"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "bonds.0.mtu", "16384"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "vlans.0.mtu", "9216"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "wireguard.0.mtu", "9216"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemNetworkMTUValidation(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+      mtu       = 16385
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 0 and 16384`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+    }
+  ]
+
+  vlans = [
+    {
+      name   = "vlan100"
+      id     = 100
+      parent = "enp1s0"
+      mtu    = 9000
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`VLAN MTU 9000 cannot exceed parent "enp1s0" MTU 1500`),
+			},
+		},
+	})
+}
+
+func TestAccSystemNetworkLinkLocalAddresses(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "mgmt"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["dhcp4", "slaac"]
+      roles     = ["management"]
+    },
+    {
+      name      = "uplink0"
+      hwaddr    = "00:11:22:33:44:66"
+      addresses = ["link-local6"]
+    }
+  ]
+
+  bonds = [
+    {
+      name      = "bond0"
+      mode      = "802.3ad"
+      members   = ["00:11:22:33:44:77"]
+      addresses = ["link-local4", "link-local6"]
+    }
+  ]
+
+  vlans = [
+    {
+      name      = "vlan200"
+      id        = 200
+      parent    = "uplink0"
+      addresses = ["link-local6"]
+    }
+  ]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.1.addresses.0", "link-local6"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "bonds.0.addresses.0", "link-local4"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "bonds.0.addresses.1", "link-local6"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "vlans.0.addresses.0", "link-local6"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemNetworkWireguardLinkLocalInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "mgmt"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["dhcp4"]
+      roles     = ["management"]
+    }
+  ]
+
+  wireguard = [
+    {
+      name      = "wg0"
+      addresses = ["link-local6"]
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`WireGuard interfaces do not support "link-local6"`),
 			},
 		},
 	})

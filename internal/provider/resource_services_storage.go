@@ -505,6 +505,7 @@ type serviceLVMModel struct {
 	SystemID        types.Int64  `tfsdk:"system_id"`
 	IOTimeout       types.Int64  `tfsdk:"io_timeout"`
 	WatchdogTimeout types.Int64  `tfsdk:"watchdog_timeout"`
+	SkipDiscards    types.Bool   `tfsdk:"skip_discards"`
 }
 
 func NewServiceLVMResource() resource.Resource { return &serviceLVMResource{} }
@@ -529,6 +530,12 @@ func (r *serviceLVMResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"system_id":        schema.Int64Attribute{Required: true},
 			"io_timeout":       schema.Int64Attribute{Optional: true},
 			"watchdog_timeout": schema.Int64Attribute{Optional: true},
+			"skip_discards": schema.BoolAttribute{
+				MarkdownDescription: "Do not discard space freed on physical volumes when a logical volume is removed or shrunk. Defaults to `false`.",
+				Optional:            true,
+				Computed:            true,
+				Default:             booldefault.StaticBool(false),
+			},
 		},
 	}
 }
@@ -543,15 +550,7 @@ func (r *serviceLVMResource) Create(ctx context.Context, req resource.CreateRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	payload := osapi.ServiceLVM{
-		Config: osapi.ServiceLVMConfig{
-			Enabled:         plan.Enabled.ValueBool(),
-			SystemID:        int(plan.SystemID.ValueInt64()),
-			IOTimeout:       int(plan.IOTimeout.ValueInt64()),
-			WatchdogTimeout: int(plan.WatchdogTimeout.ValueInt64()),
-		},
-	}
-	if err := r.client.UpdateService(ctx, "lvm", payload); err != nil {
+	if err := r.client.UpdateService(ctx, "lvm", plan.toAPI()); err != nil {
 		resp.Diagnostics.AddError("Failed to configure LVM service", err.Error())
 		return
 	}
@@ -581,15 +580,7 @@ func (r *serviceLVMResource) Update(ctx context.Context, req resource.UpdateRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	payload := osapi.ServiceLVM{
-		Config: osapi.ServiceLVMConfig{
-			Enabled:         plan.Enabled.ValueBool(),
-			SystemID:        int(plan.SystemID.ValueInt64()),
-			IOTimeout:       int(plan.IOTimeout.ValueInt64()),
-			WatchdogTimeout: int(plan.WatchdogTimeout.ValueInt64()),
-		},
-	}
-	if err := r.client.UpdateService(ctx, "lvm", payload); err != nil {
+	if err := r.client.UpdateService(ctx, "lvm", plan.toAPI()); err != nil {
 		resp.Diagnostics.AddError("Failed to update LVM service", err.Error())
 		return
 	}
@@ -610,6 +601,18 @@ func (r *serviceLVMResource) ImportState(ctx context.Context, req resource.Impor
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
+func (m *serviceLVMModel) toAPI() osapi.ServiceLVM {
+	return osapi.ServiceLVM{
+		Config: osapi.ServiceLVMConfig{
+			Enabled:         m.Enabled.ValueBool(),
+			SystemID:        int(m.SystemID.ValueInt64()),
+			IOTimeout:       int(m.IOTimeout.ValueInt64()),
+			WatchdogTimeout: int(m.WatchdogTimeout.ValueInt64()),
+			SkipDiscards:    m.SkipDiscards.ValueBool(),
+		},
+	}
+}
+
 func (r *serviceLVMResource) readIntoModel(ctx context.Context, model *serviceLVMModel, diags *diag.Diagnostics) {
 	var res osapi.ServiceLVM
 	if err := r.client.GetService(ctx, "lvm", &res); err != nil {
@@ -621,6 +624,7 @@ func (r *serviceLVMResource) readIntoModel(ctx context.Context, model *serviceLV
 	model.SystemID = types.Int64Value(int64(res.Config.SystemID))
 	model.IOTimeout = intValueOrNull(res.Config.IOTimeout, model.IOTimeout.IsNull())
 	model.WatchdogTimeout = intValueOrNull(res.Config.WatchdogTimeout, model.WatchdogTimeout.IsNull())
+	model.SkipDiscards = types.BoolValue(res.Config.SkipDiscards)
 }
 
 // ==================== incusos_service_multipath ====================

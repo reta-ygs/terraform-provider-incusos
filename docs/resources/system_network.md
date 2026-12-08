@@ -43,7 +43,7 @@ Required:
 
 Optional:
 
-- `addresses` (List of String)
+- `addresses` (List of String) List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). Bonds with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.
 - `bridge` (Attributes) (see [below for nested schema](#nestedatt--bonds--bridge))
 - `ethernet` (Attributes) (see [below for nested schema](#nestedatt--bonds--ethernet))
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--bonds--firewall_rules))
@@ -51,7 +51,7 @@ Optional:
 - `lldp` (Boolean)
 - `lldp_receive_only` (Boolean)
 - `members` (List of String)
-- `mtu` (Number)
+- `mtu` (Number) Bond MTU (up to `16384`). Defaults to `1500` when unset. IncusOS lowers the effective MTU to the hardware limit; check `data.incusos_system_network` for the applied runtime MTU.
 - `options` (Attributes) (see [below for nested schema](#nestedatt--bonds--options))
 - `required_for_online` (String)
 - `roles` (List of String)
@@ -153,13 +153,13 @@ Required:
 
 Optional:
 
-- `addresses` (List of String)
+- `addresses` (List of String) List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). Interfaces with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.
 - `bridge` (Attributes) (see [below for nested schema](#nestedatt--interfaces--bridge))
 - `ethernet` (Attributes) (see [below for nested schema](#nestedatt--interfaces--ethernet))
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--interfaces--firewall_rules))
 - `lldp` (Boolean)
 - `lldp_receive_only` (Boolean)
-- `mtu` (Number)
+- `mtu` (Number) Interface MTU (up to `16384`). Defaults to `1500` when unset. IncusOS lowers the effective MTU to the hardware limit; check `data.incusos_system_network` for the applied runtime MTU.
 - `required_for_online` (String)
 - `roles` (List of String)
 - `routes` (Attributes List) (see [below for nested schema](#nestedatt--interfaces--routes))
@@ -279,9 +279,9 @@ Required:
 
 Optional:
 
-- `addresses` (List of String)
+- `addresses` (List of String) List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). VLANs with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--vlans--firewall_rules))
-- `mtu` (Number)
+- `mtu` (Number) VLAN MTU (up to `16384`; cannot exceed the parent interface or bond MTU, which defaults to `1500` when unset). Defaults to `1500` when unset.
 - `required_for_online` (String)
 - `roles` (List of String)
 - `routes` (Attributes List) (see [below for nested schema](#nestedatt--vlans--routes))
@@ -323,9 +323,9 @@ Required:
 
 Optional:
 
-- `addresses` (List of String)
+- `addresses` (List of String) List of IP addresses in CIDR notation (e.g., `10.0.0.1/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`).
 - `firewall_rules` (Attributes List) (see [below for nested schema](#nestedatt--wireguard--firewall_rules))
-- `mtu` (Number) Interface MTU. Defaults to `1280` when unset.
+- `mtu` (Number) Interface MTU (up to `16384`). Defaults to `1280` when unset.
 - `peers` (Attributes List) (see [below for nested schema](#nestedatt--wireguard--peers))
 - `port` (Number)
 - `private_key` (String, Sensitive)

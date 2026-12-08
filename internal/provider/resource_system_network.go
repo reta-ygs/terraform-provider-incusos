@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	osapi "github.com/lxc/incus-os/incus-osd/api"
 
@@ -23,11 +24,15 @@ const (
 	confirmInitialBackoff = 200 * time.Millisecond
 	confirmMaxBackoff     = 2 * time.Second
 	confirmAttemptTimeout = 5 * time.Second
+
+	defaultNetworkMTU    = 1500
+	maxAllowedNetworkMTU = 16384
 )
 
 var (
-	_ resource.Resource                = (*systemNetworkResource)(nil)
-	_ resource.ResourceWithImportState = (*systemNetworkResource)(nil)
+	_ resource.Resource                   = (*systemNetworkResource)(nil)
+	_ resource.ResourceWithImportState    = (*systemNetworkResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*systemNetworkResource)(nil)
 )
 
 type systemNetworkResource struct {
@@ -343,11 +348,21 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":                schema.StringAttribute{Required: true},
-						"hwaddr":              schema.StringAttribute{Required: true},
-						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"mtu":                 schema.Int64Attribute{Optional: true},
+						"name":   schema.StringAttribute{Required: true},
+						"hwaddr": schema.StringAttribute{Required: true},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). Interfaces with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.",
+							ElementType:         types.StringType,
+							Optional:            true,
+						},
+						"roles": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+						"mtu": schema.Int64Attribute{
+							MarkdownDescription: "Interface MTU (up to `16384`). Defaults to `1500` when unset. IncusOS lowers the effective MTU to the hardware limit; check `data.incusos_system_network` for the applied runtime MTU.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64BetweenValidator{min: 0, max: maxAllowedNetworkMTU},
+							},
+						},
 						"lldp":                schema.BoolAttribute{Optional: true},
 						"lldp_receive_only":   schema.BoolAttribute{Optional: true},
 						"required_for_online": schema.StringAttribute{Optional: true},
@@ -364,13 +379,23 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":                schema.StringAttribute{Required: true},
-						"mode":                schema.StringAttribute{Required: true},
-						"members":             schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"hwaddr":              schema.StringAttribute{Optional: true},
-						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"mtu":                 schema.Int64Attribute{Optional: true},
+						"name":    schema.StringAttribute{Required: true},
+						"mode":    schema.StringAttribute{Required: true},
+						"members": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+						"hwaddr":  schema.StringAttribute{Optional: true},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). Bonds with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.",
+							ElementType:         types.StringType,
+							Optional:            true,
+						},
+						"roles": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+						"mtu": schema.Int64Attribute{
+							MarkdownDescription: "Bond MTU (up to `16384`). Defaults to `1500` when unset. IncusOS lowers the effective MTU to the hardware limit; check `data.incusos_system_network` for the applied runtime MTU.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64BetweenValidator{min: 0, max: maxAllowedNetworkMTU},
+							},
+						},
 						"lldp":                schema.BoolAttribute{Optional: true},
 						"lldp_receive_only":   schema.BoolAttribute{Optional: true},
 						"required_for_online": schema.StringAttribute{Optional: true},
@@ -398,12 +423,22 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":                schema.StringAttribute{Required: true},
-						"id":                  schema.Int64Attribute{Required: true},
-						"parent":              schema.StringAttribute{Required: true},
-						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"mtu":                 schema.Int64Attribute{Optional: true},
+						"name":   schema.StringAttribute{Required: true},
+						"id":     schema.Int64Attribute{Required: true},
+						"parent": schema.StringAttribute{Required: true},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). VLANs with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.",
+							ElementType:         types.StringType,
+							Optional:            true,
+						},
+						"roles": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+						"mtu": schema.Int64Attribute{
+							MarkdownDescription: "VLAN MTU (up to `16384`; cannot exceed the parent interface or bond MTU, which defaults to `1500` when unset). Defaults to `1500` when unset.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64BetweenValidator{min: 0, max: maxAllowedNetworkMTU},
+							},
+						},
 						"required_for_online": schema.StringAttribute{Optional: true},
 						"routes":              networkRoutesAttr(),
 						"firewall_rules":      networkFirewallRulesAttr(),
@@ -414,11 +449,21 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":                schema.StringAttribute{Required: true},
-						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"port":                schema.Int64Attribute{Optional: true},
-						"private_key":         schema.StringAttribute{Optional: true, Sensitive: true},
-						"mtu":                 schema.Int64Attribute{MarkdownDescription: "Interface MTU. Defaults to `1280` when unset.", Optional: true},
+						"name": schema.StringAttribute{Required: true},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of IP addresses in CIDR notation (e.g., `10.0.0.1/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`).",
+							ElementType:         types.StringType,
+							Optional:            true,
+						},
+						"port":        schema.Int64Attribute{Optional: true},
+						"private_key": schema.StringAttribute{Optional: true, Sensitive: true},
+						"mtu": schema.Int64Attribute{
+							MarkdownDescription: "Interface MTU (up to `16384`). Defaults to `1280` when unset.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64BetweenValidator{min: 0, max: maxAllowedNetworkMTU},
+							},
+						},
 						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
 						"required_for_online": schema.StringAttribute{Optional: true},
 						"peers": schema.ListNestedAttribute{
@@ -439,6 +484,105 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				},
 			},
 		},
+	}
+}
+
+func (r *systemNetworkResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var interfaces, bonds, vlans, wireguard types.List
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("interfaces"), &interfaces)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("bonds"), &bonds)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("vlans"), &vlans)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("wireguard"), &wireguard)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	parentMTU := make(map[string]int64)
+	parentUnknownMTU := make(map[string]bool)
+	recordParents := func(list types.List) {
+		if list.IsNull() || list.IsUnknown() {
+			return
+		}
+		for _, elem := range list.Elements() {
+			obj, ok := elem.(types.Object)
+			if !ok || obj.IsNull() || obj.IsUnknown() {
+				continue
+			}
+			attrs := obj.Attributes()
+			nameAttr, ok := attrs["name"].(types.String)
+			if !ok || nameAttr.IsNull() || nameAttr.IsUnknown() {
+				continue
+			}
+			mtuAttr, ok := attrs["mtu"].(types.Int64)
+			if !ok || mtuAttr.IsUnknown() {
+				parentUnknownMTU[nameAttr.ValueString()] = true
+				continue
+			}
+			if mtuAttr.IsNull() || mtuAttr.ValueInt64() == 0 {
+				parentMTU[nameAttr.ValueString()] = defaultNetworkMTU
+			} else {
+				parentMTU[nameAttr.ValueString()] = mtuAttr.ValueInt64()
+			}
+		}
+	}
+
+	recordParents(interfaces)
+	recordParents(bonds)
+
+	if !vlans.IsNull() && !vlans.IsUnknown() {
+		for i, elem := range vlans.Elements() {
+			obj, ok := elem.(types.Object)
+			if !ok || obj.IsNull() || obj.IsUnknown() {
+				continue
+			}
+			attrs := obj.Attributes()
+			parentAttr, ok := attrs["parent"].(types.String)
+			if !ok || parentAttr.IsNull() || parentAttr.IsUnknown() {
+				continue
+			}
+			mtuAttr, ok := attrs["mtu"].(types.Int64)
+			if !ok || mtuAttr.IsNull() || mtuAttr.IsUnknown() || mtuAttr.ValueInt64() <= 0 {
+				continue
+			}
+
+			parentName := parentAttr.ValueString()
+			if parentUnknownMTU[parentName] {
+				continue
+			}
+			if maxParentMTU, exists := parentMTU[parentName]; exists && mtuAttr.ValueInt64() > maxParentMTU {
+				resp.Diagnostics.AddAttributeError(
+					path.Root("vlans").AtListIndex(i).AtName("mtu"),
+					"Invalid VLAN MTU",
+					fmt.Sprintf("VLAN MTU %d cannot exceed parent %q MTU %d (defaults to %d when unset on the parent).", mtuAttr.ValueInt64(), parentName, maxParentMTU, defaultNetworkMTU),
+				)
+			}
+		}
+	}
+
+	if !wireguard.IsNull() && !wireguard.IsUnknown() {
+		for i, elem := range wireguard.Elements() {
+			obj, ok := elem.(types.Object)
+			if !ok || obj.IsNull() || obj.IsUnknown() {
+				continue
+			}
+			addrsAttr, ok := obj.Attributes()["addresses"].(types.List)
+			if !ok || addrsAttr.IsNull() || addrsAttr.IsUnknown() {
+				continue
+			}
+			for j, addrElem := range addrsAttr.Elements() {
+				addrStr, ok := addrElem.(types.String)
+				if !ok || addrStr.IsNull() || addrStr.IsUnknown() {
+					continue
+				}
+				if addrStr.ValueString() == "link-local4" || addrStr.ValueString() == "link-local6" {
+					resp.Diagnostics.AddAttributeError(
+						path.Root("wireguard").AtListIndex(i).AtName("addresses").AtListIndex(j),
+						"Invalid WireGuard Address",
+						fmt.Sprintf("WireGuard interfaces do not support %q; link-local addresses are only supported on interfaces, bonds, and VLANs.", addrStr.ValueString()),
+					)
+				}
+			}
+		}
 	}
 }
 
