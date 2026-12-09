@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -796,7 +797,7 @@ func validateLoopbacks(diags *diag.Diagnostics, loopbacks types.List) {
 					continue
 				}
 				domain := sdStr.ValueString()
-				if domain == "" || strings.ContainsAny(domain, " \t\n") {
+				if domain == "" || strings.ContainsFunc(domain, unicode.IsSpace) {
 					diags.AddAttributeError(
 						path.Root("loopbacks").AtListIndex(i).AtName("dns").AtName("search_domains").AtListIndex(j),
 						"Invalid Loopback DNS Search Domain",

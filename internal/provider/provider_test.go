@@ -1679,7 +1679,23 @@ resource "incusos_system_network" "this" {
   ]
 }
 `,
-				ExpectError: regexp.MustCompile(`must be non-empty and contain no whitespace`),
+				ExpectError: regexp.MustCompile(`must be non-empty and contain no\s+whitespace`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["10.255.0.1/32"]
+      dns = {
+        search_domains = ["a\rb"]
+      }
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be non-empty and contain no\s+whitespace`),
 			},
 		},
 	})
