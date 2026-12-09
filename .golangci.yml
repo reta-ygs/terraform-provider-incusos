@@ -22,6 +22,12 @@ linters:
         linters:
           - gosec
           - errcheck
+      # G402: self-signed leaf certificate pinning intentionally sets InsecureSkipVerify
+      # and verifies the peer certificate SHA-256 fingerprint in VerifyConnection.
+      - path: internal/client/client\.go
+        text: "G402:"
+        linters:
+          - gosec
 
 formatters:
   enable:
