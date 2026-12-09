@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -13,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	osapi "github.com/lxc/incus-os/incus-osd/api"
 
@@ -23,11 +27,16 @@ const (
 	confirmInitialBackoff = 200 * time.Millisecond
 	confirmMaxBackoff     = 2 * time.Second
 	confirmAttemptTimeout = 5 * time.Second
+
+	defaultNetworkMTU    = 1500
+	maxAllowedNetworkMTU = 16384
+	maxNetworkNameLength = 13
 )
 
 var (
-	_ resource.Resource                = (*systemNetworkResource)(nil)
-	_ resource.ResourceWithImportState = (*systemNetworkResource)(nil)
+	_ resource.Resource                   = (*systemNetworkResource)(nil)
+	_ resource.ResourceWithImportState    = (*systemNetworkResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*systemNetworkResource)(nil)
 )
 
 type systemNetworkResource struct {
@@ -48,6 +57,7 @@ type systemNetworkModel struct {
 	Bonds                      []systemNetworkBondModel      `tfsdk:"bonds"`
 	VLANs                      []systemNetworkVLANModel      `tfsdk:"vlans"`
 	Wireguard                  []systemNetworkWireguardModel `tfsdk:"wireguard"`
+	Loopbacks                  []systemNetworkLoopbackModel  `tfsdk:"loopbacks"`
 }
 
 type systemNetworkDNSModel struct {
@@ -197,6 +207,17 @@ type systemNetworkWireguardModel struct {
 	FirewallRules     []systemNetworkFirewallRuleModel  `tfsdk:"firewall_rules"`
 }
 
+type systemNetworkLoopbackDNSModel struct {
+	Nameservers   types.List `tfsdk:"nameservers"`
+	SearchDomains types.List `tfsdk:"search_domains"`
+}
+
+type systemNetworkLoopbackModel struct {
+	Name      types.String                   `tfsdk:"name"`
+	Addresses types.List                     `tfsdk:"addresses"`
+	DNS       *systemNetworkLoopbackDNSModel `tfsdk:"dns"`
+}
+
 func NewSystemNetworkResource() resource.Resource {
 	return &systemNetworkResource{}
 }
@@ -267,7 +288,7 @@ func networkEthernetAttr() schema.SingleNestedAttribute {
 
 func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages IncusOS host network configuration (`/1.0/system/network`), including DNS, NTP/timezone, proxy, physical interfaces, bonds, VLANs, and WireGuard interfaces.",
+		MarkdownDescription: "Manages IncusOS host network configuration (`/1.0/system/network`), including DNS, NTP/timezone, proxy, physical interfaces, bonds, VLANs, WireGuard interfaces, and loopback interfaces.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true,
@@ -343,11 +364,21 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":                schema.StringAttribute{Required: true},
-						"hwaddr":              schema.StringAttribute{Required: true},
-						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"mtu":                 schema.Int64Attribute{Optional: true},
+						"name":   schema.StringAttribute{Required: true},
+						"hwaddr": schema.StringAttribute{Required: true},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). Interfaces with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.",
+							ElementType:         types.StringType,
+							Optional:            true,
+						},
+						"roles": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+						"mtu": schema.Int64Attribute{
+							MarkdownDescription: "Interface MTU (up to `16384`). Defaults to `1500` when unset. IncusOS lowers the effective MTU to the hardware limit; check `data.incusos_system_network` for the applied runtime MTU.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64BetweenValidator{min: 0, max: maxAllowedNetworkMTU},
+							},
+						},
 						"lldp":                schema.BoolAttribute{Optional: true},
 						"lldp_receive_only":   schema.BoolAttribute{Optional: true},
 						"required_for_online": schema.StringAttribute{Optional: true},
@@ -364,13 +395,23 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":                schema.StringAttribute{Required: true},
-						"mode":                schema.StringAttribute{Required: true},
-						"members":             schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"hwaddr":              schema.StringAttribute{Optional: true},
-						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"mtu":                 schema.Int64Attribute{Optional: true},
+						"name":    schema.StringAttribute{Required: true},
+						"mode":    schema.StringAttribute{Required: true},
+						"members": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+						"hwaddr":  schema.StringAttribute{Optional: true},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). Bonds with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.",
+							ElementType:         types.StringType,
+							Optional:            true,
+						},
+						"roles": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+						"mtu": schema.Int64Attribute{
+							MarkdownDescription: "Bond MTU (up to `16384`). Defaults to `1500` when unset. IncusOS lowers the effective MTU to the hardware limit; check `data.incusos_system_network` for the applied runtime MTU.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64BetweenValidator{min: 0, max: maxAllowedNetworkMTU},
+							},
+						},
 						"lldp":                schema.BoolAttribute{Optional: true},
 						"lldp_receive_only":   schema.BoolAttribute{Optional: true},
 						"required_for_online": schema.StringAttribute{Optional: true},
@@ -398,12 +439,22 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":                schema.StringAttribute{Required: true},
-						"id":                  schema.Int64Attribute{Required: true},
-						"parent":              schema.StringAttribute{Required: true},
-						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"mtu":                 schema.Int64Attribute{Optional: true},
+						"name":   schema.StringAttribute{Required: true},
+						"id":     schema.Int64Attribute{Required: true},
+						"parent": schema.StringAttribute{Required: true},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of IP addresses in CIDR notation (e.g., `192.0.2.10/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`, `link-local4`, `link-local6`). VLANs with only link-local addresses are not required for online status, and at least one non-link-local address must be configured on the host.",
+							ElementType:         types.StringType,
+							Optional:            true,
+						},
+						"roles": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+						"mtu": schema.Int64Attribute{
+							MarkdownDescription: "VLAN MTU (up to `16384`; cannot exceed the parent interface or bond MTU, which defaults to `1500` when unset). Defaults to `1500` when unset.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64BetweenValidator{min: 0, max: maxAllowedNetworkMTU},
+							},
+						},
 						"required_for_online": schema.StringAttribute{Optional: true},
 						"routes":              networkRoutesAttr(),
 						"firewall_rules":      networkFirewallRulesAttr(),
@@ -414,11 +465,21 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
-						"name":                schema.StringAttribute{Required: true},
-						"addresses":           schema.ListAttribute{ElementType: types.StringType, Optional: true},
-						"port":                schema.Int64Attribute{Optional: true},
-						"private_key":         schema.StringAttribute{Optional: true, Sensitive: true},
-						"mtu":                 schema.Int64Attribute{MarkdownDescription: "Interface MTU. Defaults to `1280` when unset.", Optional: true},
+						"name": schema.StringAttribute{Required: true},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of IP addresses in CIDR notation (e.g., `10.0.0.1/24`) or special keywords (`dhcp4`, `dhcp6`, `slaac`).",
+							ElementType:         types.StringType,
+							Optional:            true,
+						},
+						"port":        schema.Int64Attribute{Optional: true},
+						"private_key": schema.StringAttribute{Optional: true, Sensitive: true},
+						"mtu": schema.Int64Attribute{
+							MarkdownDescription: "Interface MTU (up to `16384`). Defaults to `1280` when unset.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64BetweenValidator{min: 0, max: maxAllowedNetworkMTU},
+							},
+						},
 						"roles":               schema.ListAttribute{ElementType: types.StringType, Optional: true},
 						"required_for_online": schema.StringAttribute{Optional: true},
 						"peers": schema.ListNestedAttribute{
@@ -438,7 +499,313 @@ func (r *systemNetworkResource) Schema(_ context.Context, _ resource.SchemaReque
 					},
 				},
 			},
+			"loopbacks": schema.ListNestedAttribute{
+				MarkdownDescription: "Loopback (dummy) interfaces whose addresses are local to the system on every interface (for example, to announce stable host or anycast addresses via BGP).",
+				Optional:            true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"name": schema.StringAttribute{
+							MarkdownDescription: "Loopback interface name (up to 13 characters, cannot start with `_`, cannot be `lo`, and must be unique across interfaces, bonds, VLANs, WireGuard, and loopbacks).",
+							Required:            true,
+						},
+						"addresses": schema.ListAttribute{
+							MarkdownDescription: "List of `/32` IPv4 or `/128` IPv6 CIDR addresses (at least one required). Loopback (`127.0.0.0/8`, `::1/128`) and link-local unicast (`169.254.0.0/16`, `fe80::/10`) addresses are not allowed, and each address must be unique across all loopbacks.",
+							ElementType:         types.StringType,
+							Required:            true,
+						},
+						"dns": schema.SingleNestedAttribute{
+							MarkdownDescription: "Optional system-wide DNS settings associated with the loopback interface. Useful when uplinks only carry link-local addresses; honors `dns.dns_over_tls` when set.",
+							Optional:            true,
+							Attributes: map[string]schema.Attribute{
+								"nameservers": schema.ListAttribute{
+									MarkdownDescription: "List of DNS nameserver IP addresses.",
+									ElementType:         types.StringType,
+									Optional:            true,
+								},
+								"search_domains": schema.ListAttribute{
+									MarkdownDescription: "List of DNS search domains (must be non-empty and contain no whitespace).",
+									ElementType:         types.StringType,
+									Optional:            true,
+								},
+							},
+						},
+					},
+				},
+			},
 		},
+	}
+}
+
+func (r *systemNetworkResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var interfaces, bonds, vlans, wireguard, loopbacks types.List
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("interfaces"), &interfaces)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("bonds"), &bonds)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("vlans"), &vlans)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("wireguard"), &wireguard)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("loopbacks"), &loopbacks)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	validateNetworkNames(&resp.Diagnostics, interfaces, bonds, vlans, wireguard, loopbacks)
+	validateVLANMTUs(&resp.Diagnostics, interfaces, bonds, vlans)
+	validateWireguardAddresses(&resp.Diagnostics, wireguard)
+	validateLoopbacks(&resp.Diagnostics, loopbacks)
+}
+
+func validateNetworkNames(diags *diag.Diagnostics, interfaces, bonds, vlans, wireguard, loopbacks types.List) {
+	seenNames := make(map[string]bool)
+	lists := []struct {
+		attr string
+		list types.List
+	}{
+		{attr: "interfaces", list: interfaces},
+		{attr: "bonds", list: bonds},
+		{attr: "vlans", list: vlans},
+		{attr: "wireguard", list: wireguard},
+		{attr: "loopbacks", list: loopbacks},
+	}
+
+	for _, entry := range lists {
+		if entry.list.IsNull() || entry.list.IsUnknown() {
+			continue
+		}
+		for i, elem := range entry.list.Elements() {
+			obj, ok := elem.(types.Object)
+			if !ok || obj.IsNull() || obj.IsUnknown() {
+				continue
+			}
+			nameAttr, ok := obj.Attributes()["name"].(types.String)
+			if !ok || nameAttr.IsNull() || nameAttr.IsUnknown() {
+				continue
+			}
+
+			name := nameAttr.ValueString()
+			namePath := path.Root(entry.attr).AtListIndex(i).AtName("name")
+			switch {
+			case name == "":
+				diags.AddAttributeError(namePath, "Invalid Network Interface Name", "Network interface name cannot be empty.")
+				continue
+			case strings.HasPrefix(name, "_"):
+				diags.AddAttributeError(namePath, "Invalid Network Interface Name", fmt.Sprintf("Network interface name %q cannot begin with an underscore.", name))
+			case len(name) > maxNetworkNameLength:
+				diags.AddAttributeError(namePath, "Invalid Network Interface Name", fmt.Sprintf("Network interface name %q cannot be longer than %d characters.", name, maxNetworkNameLength))
+			case name == "lo":
+				diags.AddAttributeError(namePath, "Invalid Network Interface Name", `Network interface name "lo" is reserved for the loopback interface.`)
+			}
+
+			if seenNames[name] {
+				diags.AddAttributeError(namePath, "Duplicate Network Interface Name", fmt.Sprintf("Duplicate interface/bond/vlan/wireguard/loopback name %q.", name))
+				continue
+			}
+			seenNames[name] = true
+		}
+	}
+}
+
+func validateVLANMTUs(diags *diag.Diagnostics, interfaces, bonds, vlans types.List) {
+	parentMTU := make(map[string]int64)
+	parentUnknownMTU := make(map[string]bool)
+	recordParents := func(list types.List) {
+		if list.IsNull() || list.IsUnknown() {
+			return
+		}
+		for _, elem := range list.Elements() {
+			obj, ok := elem.(types.Object)
+			if !ok || obj.IsNull() || obj.IsUnknown() {
+				continue
+			}
+			attrs := obj.Attributes()
+			nameAttr, ok := attrs["name"].(types.String)
+			if !ok || nameAttr.IsNull() || nameAttr.IsUnknown() {
+				continue
+			}
+			mtuAttr, ok := attrs["mtu"].(types.Int64)
+			if !ok || mtuAttr.IsUnknown() {
+				parentUnknownMTU[nameAttr.ValueString()] = true
+				continue
+			}
+			if mtuAttr.IsNull() || mtuAttr.ValueInt64() == 0 {
+				parentMTU[nameAttr.ValueString()] = defaultNetworkMTU
+			} else if mtuAttr.ValueInt64() > 0 {
+				parentMTU[nameAttr.ValueString()] = mtuAttr.ValueInt64()
+			}
+		}
+	}
+
+	recordParents(interfaces)
+	recordParents(bonds)
+
+	if vlans.IsNull() || vlans.IsUnknown() {
+		return
+	}
+
+	for i, elem := range vlans.Elements() {
+		obj, ok := elem.(types.Object)
+		if !ok || obj.IsNull() || obj.IsUnknown() {
+			continue
+		}
+		attrs := obj.Attributes()
+		parentAttr, ok := attrs["parent"].(types.String)
+		if !ok || parentAttr.IsNull() || parentAttr.IsUnknown() {
+			continue
+		}
+		mtuAttr, ok := attrs["mtu"].(types.Int64)
+		if !ok || mtuAttr.IsUnknown() {
+			continue
+		}
+
+		effectiveVLANMTU := int64(defaultNetworkMTU)
+		isDefault := true
+		if !mtuAttr.IsNull() && mtuAttr.ValueInt64() < 0 {
+			// Negative values are already reported by int64BetweenValidator.
+			continue
+		}
+		if !mtuAttr.IsNull() && mtuAttr.ValueInt64() > 0 {
+			effectiveVLANMTU = mtuAttr.ValueInt64()
+			isDefault = false
+		}
+
+		parentName := parentAttr.ValueString()
+		if parentUnknownMTU[parentName] {
+			continue
+		}
+		if maxParentMTU, exists := parentMTU[parentName]; exists && effectiveVLANMTU > maxParentMTU {
+			msg := fmt.Sprintf("VLAN MTU %d cannot exceed parent %q MTU %d (defaults to %d when unset on the parent).", effectiveVLANMTU, parentName, maxParentMTU, defaultNetworkMTU)
+			if isDefault {
+				msg = fmt.Sprintf("VLAN default MTU %d cannot exceed parent %q MTU %d; set an explicit VLAN MTU <= %d.", effectiveVLANMTU, parentName, maxParentMTU, maxParentMTU)
+			}
+			diags.AddAttributeError(
+				path.Root("vlans").AtListIndex(i).AtName("mtu"),
+				"Invalid VLAN MTU",
+				msg,
+			)
+		}
+	}
+}
+
+func validateWireguardAddresses(diags *diag.Diagnostics, wireguard types.List) {
+	if wireguard.IsNull() || wireguard.IsUnknown() {
+		return
+	}
+
+	for i, elem := range wireguard.Elements() {
+		obj, ok := elem.(types.Object)
+		if !ok || obj.IsNull() || obj.IsUnknown() {
+			continue
+		}
+		addrsAttr, ok := obj.Attributes()["addresses"].(types.List)
+		if !ok || addrsAttr.IsNull() || addrsAttr.IsUnknown() {
+			continue
+		}
+		for j, addrElem := range addrsAttr.Elements() {
+			addrStr, ok := addrElem.(types.String)
+			if !ok || addrStr.IsNull() || addrStr.IsUnknown() {
+				continue
+			}
+			if addrStr.ValueString() == "link-local4" || addrStr.ValueString() == "link-local6" {
+				diags.AddAttributeError(
+					path.Root("wireguard").AtListIndex(i).AtName("addresses").AtListIndex(j),
+					"Invalid WireGuard Address",
+					fmt.Sprintf("WireGuard interfaces do not support %q; link-local addresses are only supported on interfaces, bonds, and VLANs.", addrStr.ValueString()),
+				)
+			}
+		}
+	}
+}
+
+func validateLoopbacks(diags *diag.Diagnostics, loopbacks types.List) {
+	if loopbacks.IsNull() || loopbacks.IsUnknown() {
+		return
+	}
+
+	seenAddrs := make(map[netip.Prefix]bool)
+
+	for i, elem := range loopbacks.Elements() {
+		obj, ok := elem.(types.Object)
+		if !ok || obj.IsNull() || obj.IsUnknown() {
+			continue
+		}
+		attrs := obj.Attributes()
+
+		if addrsAttr, ok := attrs["addresses"].(types.List); ok && !addrsAttr.IsNull() && !addrsAttr.IsUnknown() {
+			if len(addrsAttr.Elements()) == 0 {
+				diags.AddAttributeError(
+					path.Root("loopbacks").AtListIndex(i).AtName("addresses"),
+					"Invalid Loopback Addresses",
+					"Loopback interface must specify at least one /32 or /128 address.",
+				)
+			}
+
+			for j, addrElem := range addrsAttr.Elements() {
+				addrStr, ok := addrElem.(types.String)
+				if !ok || addrStr.IsNull() || addrStr.IsUnknown() {
+					continue
+				}
+
+				raw := addrStr.ValueString()
+				addrPath := path.Root("loopbacks").AtListIndex(i).AtName("addresses").AtListIndex(j)
+
+				prefix, err := netip.ParsePrefix(raw)
+				if err != nil {
+					diags.AddAttributeError(addrPath, "Invalid Loopback Address", fmt.Sprintf("Invalid loopback IP address %q: must provide a valid CIDR mask (/32 or /128).", raw))
+					continue
+				}
+				if prefix.Bits() != prefix.Addr().BitLen() {
+					diags.AddAttributeError(addrPath, "Invalid Loopback Address", fmt.Sprintf("Loopback address %q must be a /32 (IPv4) or /128 (IPv6) host prefix.", raw))
+					continue
+				}
+				if prefix.Addr().IsLoopback() || prefix.Addr().IsLinkLocalUnicast() {
+					diags.AddAttributeError(addrPath, "Invalid Loopback Address", fmt.Sprintf("Loopback address %q is reserved (loopback and link-local unicast addresses are not allowed).", raw))
+					continue
+				}
+				masked := prefix.Masked()
+				if seenAddrs[masked] {
+					diags.AddAttributeError(addrPath, "Duplicate Loopback Address", fmt.Sprintf("Loopback address %q duplicates another configured loopback address.", raw))
+					continue
+				}
+				seenAddrs[masked] = true
+			}
+		}
+
+		dnsAttr, ok := attrs["dns"].(types.Object)
+		if !ok || dnsAttr.IsNull() || dnsAttr.IsUnknown() {
+			continue
+		}
+		dnsAttrs := dnsAttr.Attributes()
+
+		if nsAttr, ok := dnsAttrs["nameservers"].(types.List); ok && !nsAttr.IsNull() && !nsAttr.IsUnknown() {
+			for j, nsElem := range nsAttr.Elements() {
+				nsStr, ok := nsElem.(types.String)
+				if !ok || nsStr.IsNull() || nsStr.IsUnknown() {
+					continue
+				}
+				if _, err := netip.ParseAddr(nsStr.ValueString()); err != nil {
+					diags.AddAttributeError(
+						path.Root("loopbacks").AtListIndex(i).AtName("dns").AtName("nameservers").AtListIndex(j),
+						"Invalid Loopback DNS Nameserver",
+						fmt.Sprintf("Loopback DNS nameserver %q must be a valid IP address.", nsStr.ValueString()),
+					)
+				}
+			}
+		}
+
+		if sdAttr, ok := dnsAttrs["search_domains"].(types.List); ok && !sdAttr.IsNull() && !sdAttr.IsUnknown() {
+			for j, sdElem := range sdAttr.Elements() {
+				sdStr, ok := sdElem.(types.String)
+				if !ok || sdStr.IsNull() || sdStr.IsUnknown() {
+					continue
+				}
+				domain := sdStr.ValueString()
+				if domain == "" || strings.ContainsFunc(domain, unicode.IsSpace) {
+					diags.AddAttributeError(
+						path.Root("loopbacks").AtListIndex(i).AtName("dns").AtName("search_domains").AtListIndex(j),
+						"Invalid Loopback DNS Search Domain",
+						fmt.Sprintf("Loopback DNS search domain %q must be non-empty and contain no whitespace.", domain),
+					)
+				}
+			}
+		}
 	}
 }
 
@@ -927,6 +1294,22 @@ func (m *systemNetworkModel) toAPI(ctx context.Context, diags *diag.Diagnostics)
 		cfg.Wireguard = append(cfg.Wireguard, w)
 	}
 
+	for _, lb := range m.Loopbacks {
+		l := osapi.SystemNetworkLoopback{
+			Name:      lb.Name.ValueString(),
+			Addresses: listToStringSlice(ctx, lb.Addresses, diags),
+		}
+
+		if lb.DNS != nil {
+			l.DNS = &osapi.SystemNetworkLoopbackDNS{
+				Nameservers:   listToStringSlice(ctx, lb.DNS.Nameservers, diags),
+				SearchDomains: listToStringSlice(ctx, lb.DNS.SearchDomains, diags),
+			}
+		}
+
+		cfg.Loopbacks = append(cfg.Loopbacks, l)
+	}
+
 	return osapi.SystemNetwork{Config: cfg}
 }
 
@@ -1202,5 +1585,40 @@ func (r *systemNetworkResource) readIntoModel(ctx context.Context, model *system
 		}
 
 		model.Wireguard = wgs
+	}
+
+	if len(cfg.Loopbacks) == 0 {
+		if model.Loopbacks != nil {
+			model.Loopbacks = []systemNetworkLoopbackModel{}
+		}
+	} else {
+		loopbacks := make([]systemNetworkLoopbackModel, 0, len(cfg.Loopbacks))
+		for i, lb := range cfg.Loopbacks {
+			var prev *systemNetworkLoopbackModel
+			if i < len(model.Loopbacks) {
+				prev = &model.Loopbacks[i]
+			}
+
+			var prevDNS *systemNetworkLoopbackDNSModel
+			if prev != nil {
+				prevDNS = prev.DNS
+			}
+
+			var dns *systemNetworkLoopbackDNSModel
+			if lb.DNS != nil {
+				dns = &systemNetworkLoopbackDNSModel{
+					Nameservers:   stringSliceToList(ctx, lb.DNS.Nameservers, prevDNS == nil || prevDNS.Nameservers.IsNull(), diags),
+					SearchDomains: stringSliceToList(ctx, lb.DNS.SearchDomains, prevDNS == nil || prevDNS.SearchDomains.IsNull(), diags),
+				}
+			}
+
+			loopbacks = append(loopbacks, systemNetworkLoopbackModel{
+				Name:      types.StringValue(lb.Name),
+				Addresses: stringSliceToList(ctx, lb.Addresses, false, diags),
+				DNS:       dns,
+			})
+		}
+
+		model.Loopbacks = loopbacks
 	}
 }

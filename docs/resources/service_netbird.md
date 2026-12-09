@@ -17,8 +17,8 @@ Manages the IncusOS NetBird service (`/1.0/services/netbird`).
 
 ### Optional
 
-- `admin_url` (String)
-- `anonymize` (Boolean)
+- `admin_url` (String, Deprecated) Removed upstream in IncusOS (NetBird no longer supports `--admin-url`). Kept only for compatibility with older configurations and has no effect on newer IncusOS versions.
+- `anonymize` (Boolean, Deprecated) Removed upstream in IncusOS (NetBird no longer supports `--anonymize`). Kept only for compatibility with older configurations and has no effect on newer IncusOS versions.
 - `block_inbound` (Boolean)
 - `block_lan_access` (Boolean)
 - `disable_client_routes` (Boolean)

@@ -76,7 +76,7 @@ func (r *systemSecurityResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Computed:            true,
 			},
 			"tpm_status": schema.StringAttribute{
-				MarkdownDescription: "Current TPM status (`ok`, `pcr mismatch`, `swtpm`).",
+				MarkdownDescription: "Current TPM status (`ok`, `pending reboot`, `pcr mismatch`, `swtpm`).",
 				Computed:            true,
 			},
 		},
