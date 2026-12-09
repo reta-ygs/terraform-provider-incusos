@@ -312,7 +312,7 @@ func buildTLSConfig(cfg Config) (*tls.Config, error) {
 		if block, _ := pem.Decode([]byte(serverCertPEM)); block != nil {
 			if pinnedCert, err := x509.ParseCertificate(block.Bytes); err == nil && !pinnedCert.IsCA {
 				expectedFP := sha256.Sum256(pinnedCert.Raw)
-				tlsCfg.InsecureSkipVerify = true // verified manually via VerifyConnection below
+				tlsCfg.InsecureSkipVerify = true //nolint:gosec // G402: self-signed leaf certificate is verified via SHA-256 pinning in VerifyConnection below.
 				tlsCfg.VerifyConnection = func(cs tls.ConnectionState) error {
 					if len(cs.PeerCertificates) == 0 {
 						return errors.New("server presented no TLS certificate")

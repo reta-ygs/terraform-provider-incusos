@@ -3,12 +3,12 @@
 page_title: "incusos_system_network Resource - incusos"
 subcategory: ""
 description: |-
-  Manages IncusOS host network configuration (/1.0/system/network), including DNS, NTP/timezone, proxy, physical interfaces, bonds, VLANs, and WireGuard interfaces.
+  Manages IncusOS host network configuration (/1.0/system/network), including DNS, NTP/timezone, proxy, physical interfaces, bonds, VLANs, WireGuard interfaces, and loopback interfaces.
 ---
 
 # incusos_system_network (Resource)
 
-Manages IncusOS host network configuration (`/1.0/system/network`), including DNS, NTP/timezone, proxy, physical interfaces, bonds, VLANs, and WireGuard interfaces.
+Manages IncusOS host network configuration (`/1.0/system/network`), including DNS, NTP/timezone, proxy, physical interfaces, bonds, VLANs, WireGuard interfaces, and loopback interfaces.
 
 
 
@@ -24,6 +24,7 @@ Manages IncusOS host network configuration (`/1.0/system/network`), including DN
 - `dns` (Attributes) (see [below for nested schema](#nestedatt--dns))
 - `ignore_service_checks` (Boolean) Skip waiting for DNS and NTP availability when bringing up the network.
 - `interfaces` (Attributes List) (see [below for nested schema](#nestedatt--interfaces))
+- `loopbacks` (Attributes List) Loopback (dummy) interfaces whose addresses are local to the system on every interface (for example, to announce stable host or anycast addresses via BGP). (see [below for nested schema](#nestedatt--loopbacks))
 - `proxy` (Attributes) (see [below for nested schema](#nestedatt--proxy))
 - `time` (Attributes) (see [below for nested schema](#nestedatt--time))
 - `vlans` (Attributes List) (see [below for nested schema](#nestedatt--vlans))
@@ -222,6 +223,28 @@ Required:
 Optional:
 
 - `onlink` (Boolean)
+
+
+
+<a id="nestedatt--loopbacks"></a>
+### Nested Schema for `loopbacks`
+
+Required:
+
+- `addresses` (List of String) List of `/32` IPv4 or `/128` IPv6 CIDR addresses (at least one required). Loopback (`127.0.0.0/8`, `::1/128`) and link-local unicast (`169.254.0.0/16`, `fe80::/10`) addresses are not allowed, and each address must be unique across all loopbacks.
+- `name` (String) Loopback interface name (up to 13 characters, cannot start with `_`, cannot be `lo`, and must be unique across interfaces, bonds, VLANs, WireGuard, and loopbacks).
+
+Optional:
+
+- `dns` (Attributes) Optional system-wide DNS settings associated with the loopback interface. Useful when uplinks only carry link-local addresses; honors `dns.dns_over_tls` when set. (see [below for nested schema](#nestedatt--loopbacks--dns))
+
+<a id="nestedatt--loopbacks--dns"></a>
+### Nested Schema for `loopbacks.dns`
+
+Optional:
+
+- `nameservers` (List of String) List of DNS nameserver IP addresses.
+- `search_domains` (List of String) List of DNS search domains (must be non-empty and contain no whitespace).
 
 
 

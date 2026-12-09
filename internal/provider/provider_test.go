@@ -1277,6 +1277,80 @@ resource "incusos_system_network" "this" {
 `,
 				ExpectError: regexp.MustCompile(`VLAN MTU 9000 cannot exceed parent "enp1s0" MTU 1500`),
 			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+      mtu       = 1280
+    }
+  ]
+
+  vlans = [
+    {
+      name   = "vlan100"
+      id     = 100
+      parent = "enp1s0"
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`VLAN default MTU 1500 cannot exceed parent "enp1s0" MTU 1280`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+      mtu       = 1280
+    }
+  ]
+
+  vlans = [
+    {
+      name   = "vlan100"
+      id     = 100
+      parent = "enp1s0"
+      mtu    = 0
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`VLAN default MTU 1500 cannot exceed parent "enp1s0" MTU 1280`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+      mtu       = 1280
+    }
+  ]
+
+  vlans = [
+    {
+      name   = "vlan100"
+      id     = 100
+      parent = "enp1s0"
+      mtu    = 1280
+    }
+  ]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.mtu", "1280"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "vlans.0.mtu", "1280"),
+				),
+			},
 		},
 	})
 }
@@ -1361,6 +1435,251 @@ resource "incusos_system_network" "this" {
 }
 `,
 				ExpectError: regexp.MustCompile(`WireGuard interfaces do not support "link-local6"`),
+			},
+		},
+	})
+}
+
+func TestAccSystemNetworkLoopbacks(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  dns = {
+    dns_over_tls = true
+  }
+
+  interfaces = [
+    {
+      name      = "uplink0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["link-local6"]
+    }
+  ]
+
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["10.255.0.11/32", "2001:db8:b00b::11/128"]
+      dns = {
+        nameservers    = ["2001:db8:53::1", "192.0.2.53"]
+        search_domains = ["example.org"]
+      }
+    },
+    {
+      name      = "anycast"
+      addresses = ["192.0.2.53/32"]
+    }
+  ]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.#", "2"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.0.name", "loopback"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.0.addresses.0", "10.255.0.11/32"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.0.addresses.1", "2001:db8:b00b::11/128"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.0.dns.nameservers.0", "2001:db8:53::1"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.0.dns.nameservers.1", "192.0.2.53"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.0.dns.search_domains.0", "example.org"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.1.name", "anycast"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.1.addresses.0", "192.0.2.53/32"),
+					resource.TestCheckNoResourceAttr("incusos_system_network.this", "loopbacks.1.dns"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_network.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "uplink0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+    }
+  ]
+
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["10.255.0.12/32"]
+    }
+  ]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.#", "1"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "loopbacks.0.addresses.0", "10.255.0.12/32"),
+					resource.TestCheckNoResourceAttr("incusos_system_network.this", "loopbacks.0.dns"),
+				),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "uplink0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+    }
+  ]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("incusos_system_network.this", "loopbacks.#"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemNetworkLoopbacksValidation(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "lo"
+      addresses = ["10.255.0.1/32"]
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`name "lo" is reserved`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "uplink"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["dhcp4"]
+    }
+  ]
+
+  loopbacks = [
+    {
+      name      = "uplink"
+      addresses = ["10.255.0.1/32"]
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`Duplicate interface/bond/vlan/wireguard/loopback name "uplink"`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = []
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must specify at least one /32 or /128 address`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["10.255.0.0/24"]
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be a /32 \(IPv4\) or /128 \(IPv6\) host\s+prefix`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["127.0.0.2/32"]
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`is reserved`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["fe80::1/128"]
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`is reserved`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["2001:db8::1/128"]
+    },
+    {
+      name      = "anycast"
+      addresses = ["2001:DB8:0::1/128"]
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`duplicates another configured loopback\s+address`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["10.255.0.1/32"]
+      dns = {
+        nameservers = ["ns1.example.org"]
+      }
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be a valid IP address`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  loopbacks = [
+    {
+      name      = "loopback"
+      addresses = ["10.255.0.1/32"]
+      dns = {
+        search_domains = ["a b"]
+      }
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be non-empty and contain no whitespace`),
 			},
 		},
 	})
