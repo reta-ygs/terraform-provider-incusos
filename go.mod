@@ -8,8 +8,8 @@ require (
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
 	github.com/lxc/incus-os/incus-osd v0.0.0-20261209124123-9c3a5b6c88ce
 	github.com/lxc/incus/v7 v7.7.0
-	golang.org/x/crypto v0.60.0
-	golang.org/x/term v0.48.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/term v0.49.0
 )
 
 require (
@@ -100,7 +100,7 @@ require (
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
 	google.golang.org/appengine v1.6.8 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect
