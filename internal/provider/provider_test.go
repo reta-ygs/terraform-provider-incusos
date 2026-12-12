@@ -436,6 +436,7 @@ resource "incusos_service_usbip" "this" {
 					resource.TestCheckResourceAttr("incusos_service_tailscale.this", "tailnet_name", "example.ts.net"),
 					resource.TestCheckResourceAttr("incusos_service_ovn.this", "database", "ssl:192.0.2.20:6642"),
 					resource.TestCheckResourceAttr("incusos_service_ceph.this", "clusters.ceph.fsid", "11111111-2222-3333-4444-555555555555"),
+					resource.TestCheckResourceAttr("incusos_service_ceph.this", "osd_trim_on_boot", "false"),
 					resource.TestCheckResourceAttr("incusos_service_iscsi.this", "initiator_name", "iqn.2026-01.org.incusos:node01"),
 					resource.TestCheckResourceAttr("incusos_service_linstor.this", "listen_address", "192.0.2.10"),
 					resource.TestCheckResourceAttr("incusos_service_lvm.this", "system_id", "1"),
@@ -1696,6 +1697,57 @@ resource "incusos_system_network" "this" {
 }
 `,
 				ExpectError: regexp.MustCompile(`must be non-empty and contain no\s+whitespace`),
+			},
+		},
+	})
+}
+
+func TestAccServiceCephOSDTrimOnBoot(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_service_ceph" "this" {
+  enabled          = true
+  osd_trim_on_boot = true
+  clusters = {
+    ceph = {
+      fsid     = "11111111-2222-3333-4444-555555555555"
+      monitors = ["192.0.2.30:6789"]
+    }
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_service_ceph.this", "enabled", "true"),
+					resource.TestCheckResourceAttr("incusos_service_ceph.this", "osd_trim_on_boot", "true"),
+					resource.TestCheckResourceAttr("incusos_service_ceph.this", "clusters.ceph.fsid", "11111111-2222-3333-4444-555555555555"),
+				),
+			},
+			{
+				ResourceName:      "incusos_service_ceph.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_service_ceph" "this" {
+  enabled          = true
+  osd_trim_on_boot = false
+  clusters = {
+    ceph = {
+      fsid     = "11111111-2222-3333-4444-555555555555"
+      monitors = ["192.0.2.30:6789"]
+    }
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_service_ceph.this", "osd_trim_on_boot", "false"),
+				),
 			},
 		},
 	})

@@ -26,9 +26,10 @@ var (
 type serviceCephResource struct{ client *client.Client }
 
 type serviceCephModel struct {
-	ID       types.String                      `tfsdk:"id"`
-	Enabled  types.Bool                        `tfsdk:"enabled"`
-	Clusters map[string]serviceCephClusterItem `tfsdk:"clusters"`
+	ID            types.String                      `tfsdk:"id"`
+	Enabled       types.Bool                        `tfsdk:"enabled"`
+	Clusters      map[string]serviceCephClusterItem `tfsdk:"clusters"`
+	OSDTrimOnBoot types.Bool                        `tfsdk:"osd_trim_on_boot"`
 }
 
 type serviceCephClusterItem struct {
@@ -68,6 +69,12 @@ func (r *serviceCephResource) Schema(_ context.Context, _ resource.SchemaRequest
 						"client_config": schema.MapAttribute{ElementType: types.StringType, Optional: true},
 					},
 				},
+			},
+			"osd_trim_on_boot": schema.BoolAttribute{
+				MarkdownDescription: "If `true`, Ceph OSDs hosted on this server check their consistency and trim their free space before their first start after each boot. This delays the start of the OSDs, with the delay growing with the amount of data they hold.",
+				Optional:            true,
+				Computed:            true,
+				Default:             booldefault.StaticBool(false),
 			},
 		},
 	}
@@ -151,8 +158,9 @@ func (m *serviceCephModel) toAPI(ctx context.Context, diags *diag.Diagnostics) o
 	}
 	return osapi.ServiceCeph{
 		Config: osapi.ServiceCephConfig{
-			Enabled:  m.Enabled.ValueBool(),
-			Clusters: clusters,
+			Enabled:       m.Enabled.ValueBool(),
+			Clusters:      clusters,
+			OSDTrimOnBoot: m.OSDTrimOnBoot.ValueBool(),
 		},
 	}
 }
@@ -165,6 +173,7 @@ func (r *serviceCephResource) readIntoModel(ctx context.Context, model *serviceC
 	}
 	model.ID = types.StringValue("service-ceph")
 	model.Enabled = types.BoolValue(res.Config.Enabled)
+	model.OSDTrimOnBoot = types.BoolValue(res.Config.OSDTrimOnBoot)
 	if len(res.Config.Clusters) == 0 {
 		if model.Clusters != nil {
 			model.Clusters = map[string]serviceCephClusterItem{}
