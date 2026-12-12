@@ -6,7 +6,7 @@ require (
 	github.com/hashicorp/terraform-plugin-framework v1.19.0
 	github.com/hashicorp/terraform-plugin-go v0.31.0
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
-	github.com/lxc/incus-os/incus-osd v0.0.0-20261209124123-9c3a5b6c88ce
+	github.com/lxc/incus-os/incus-osd v0.0.0-20261212184824-ca16fdf3a5d1
 	github.com/lxc/incus/v7 v7.7.0
 	golang.org/x/crypto v0.61.0
 	golang.org/x/term v0.49.0

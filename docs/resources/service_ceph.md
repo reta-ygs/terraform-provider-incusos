@@ -19,6 +19,7 @@ Manages the IncusOS Ceph client service (`/1.0/services/ceph`).
 
 - `clusters` (Attributes Map) Map of Ceph cluster name to cluster configuration. (see [below for nested schema](#nestedatt--clusters))
 - `enabled` (Boolean)
+- `osd_trim_on_boot` (Boolean) If `true`, Ceph OSDs hosted on this server check their consistency and trim their free space before their first start after each boot. This delays the start of the OSDs, with the delay growing with the amount of data they hold.
 
 ### Read-Only
 
