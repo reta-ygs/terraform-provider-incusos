@@ -17,6 +17,7 @@ Reads IncusOS physical drives, root partition usage, and ZFS storage pools from 
 
 ### Read-Only
 
+- `device_rules` (Attributes List) (see [below for nested schema](#nestedatt--device_rules))
 - `drives` (Attributes List) (see [below for nested schema](#nestedatt--drives))
 - `id` (String) The ID of this resource.
 - `pool_names` (List of String)
@@ -24,6 +25,30 @@ Reads IncusOS physical drives, root partition usage, and ZFS storage pools from 
 - `root_partition_size_in_bytes` (Number)
 - `scrub_schedule` (String)
 - `trim_schedule` (String)
+
+<a id="nestedatt--device_rules"></a>
+### Nested Schema for `device_rules`
+
+Read-Only:
+
+- `match` (Attributes) (see [below for nested schema](#nestedatt--device_rules--match))
+- `max_sectors_kb` (Number)
+- `nr_requests` (Number)
+- `queue_depth` (Number)
+- `scheduler` (String)
+- `write_cache` (String)
+
+<a id="nestedatt--device_rules--match"></a>
+### Nested Schema for `device_rules.match`
+
+Read-Only:
+
+- `model` (String)
+- `transport` (String)
+- `vendor` (String)
+- `wwn_prefix` (String)
+
+
 
 <a id="nestedatt--drives"></a>
 ### Nested Schema for `drives`
@@ -39,7 +64,46 @@ Read-Only:
 - `model_family` (String)
 - `model_name` (String)
 - `multipath` (Boolean)
+- `queue` (Attributes) Request queue settings reported for the drive. (see [below for nested schema](#nestedatt--drives--queue))
 - `remote` (Boolean)
 - `removable` (Boolean)
 - `serial_number` (String)
+- `smart` (Attributes) SMART health information reported for the drive. (see [below for nested schema](#nestedatt--drives--smart))
+- `transport` (String)
 - `wwn` (String)
+
+<a id="nestedatt--drives--queue"></a>
+### Nested Schema for `drives.queue`
+
+Read-Only:
+
+- `fua` (Boolean)
+- `max_sectors_kb` (Number)
+- `nr_requests` (Number)
+- `queue_depth` (Number)
+- `rotational` (Boolean)
+- `rq_affinity` (Number)
+- `scheduler` (String)
+- `write_cache` (String)
+
+
+<a id="nestedatt--drives--smart"></a>
+### Nested Schema for `drives.smart`
+
+Read-Only:
+
+- `available_spare` (Number)
+- `crc_errors` (Number)
+- `data_units_read` (Number)
+- `data_units_written` (Number)
+- `enabled` (Boolean)
+- `error` (String)
+- `media_errors` (Number)
+- `passed` (Boolean)
+- `percentage_used` (Number)
+- `power_on_hours` (Number)
+- `raw_read_error_rate` (Number)
+- `reallocated_sectors` (Number)
+- `seek_error_rate` (Number)
+- `temperature_celsius` (Number)
+- `unsafe_shutdowns` (Number)

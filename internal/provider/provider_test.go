@@ -1752,3 +1752,605 @@ resource "incusos_service_ceph" "this" {
 		},
 	})
 }
+
+func TestAccServiceNVMEIOPolicyAndSubsystems(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_service_nvme" "this" {
+  enabled   = true
+  io_policy = "round-robin"
+  targets = [
+    {
+      transport = "tcp"
+      address   = "192.0.2.41"
+      port      = 4420
+    }
+  ]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "enabled", "true"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "io_policy", "round-robin"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.#", "1"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.name", "nvme-subsys0"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.nqn", "nqn.2026-01.org.incusos:subsys0"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.io_policy", "round-robin"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.controllers.#", "1"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.controllers.0.name", "nvme0"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.controllers.0.transport", "tcp"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.controllers.0.state", "live"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.controllers.0.namespaces.0", "nvme0n1"),
+				),
+			},
+			{
+				ResourceName:      "incusos_service_nvme.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_service_nvme" "this" {
+  enabled = true
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("incusos_service_nvme.this", "io_policy"),
+					resource.TestCheckResourceAttr("incusos_service_nvme.this", "subsystems.0.io_policy", "queue-depth"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccServiceNVMEIOPolicyInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_service_nvme" "this" {
+  enabled   = true
+  io_policy = "invalid"
+}
+`,
+				ExpectError: regexp.MustCompile(`must be one of \[numa,\s+round-robin,\s+queue-depth\]`),
+			},
+		},
+	})
+}
+
+func TestAccSystemKernelPerformanceTuning(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  cpu = {
+    interrupt_balancing = true
+  }
+  memory = {
+    numa_balancing        = "disabled"
+    transparent_hugepages = "always"
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "cpu.interrupt_balancing", "true"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "cpu.disable_thermal_protection"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.numa_balancing", "disabled"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.transparent_hugepages", "always"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory_numa_balancing", "disabled"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory_transparent_hugepages", "always"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_kernel.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func TestAccSystemKernelPerformanceTuningInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    numa_balancing = "auto"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be one of \[enabled,\s+disabled\]`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    transparent_hugepages = "sometimes"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be one of \[always,\s+madvise,\s+never\]`),
+			},
+		},
+	})
+}
+
+func TestAccSystemNetworkEthernetCoalesce(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+      ethernet = {
+        rx_coalesce = "0"
+        tx_coalesce = "adaptive"
+      }
+    }
+  ]
+  bonds = [
+    {
+      name    = "bond0"
+      mode    = "802.3ad"
+      members = ["00:11:22:33:44:66"]
+      ethernet = {
+        rx_coalesce = "50"
+        tx_coalesce = "100"
+      }
+    }
+  ]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.ethernet.rx_coalesce", "0"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "interfaces.0.ethernet.tx_coalesce", "adaptive"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "bonds.0.ethernet.rx_coalesce", "50"),
+					resource.TestCheckResourceAttr("incusos_system_network.this", "bonds.0.ethernet.tx_coalesce", "100"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemNetworkEthernetCoalesceInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+      ethernet = {
+        rx_coalesce = "-5"
+      }
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be a non-negative number of\s+microseconds or "adaptive"`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_network" "this" {
+  interfaces = [
+    {
+      name      = "enp1s0"
+      hwaddr    = "00:11:22:33:44:55"
+      addresses = ["192.0.2.10/24"]
+      ethernet = {
+        tx_coalesce = "auto"
+      }
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be a non-negative number of\s+microseconds or "adaptive"`),
+			},
+		},
+	})
+}
+
+func TestAccSystemPowerIdleAndHaltPolling(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_power" "this" {
+  cpu_max_idle_state = "C1"
+  cpu_halt_polling   = "500"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_max_idle_state", "C1"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_max_idle_state_state", "C1"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_available_idle_states.#", "3"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_available_idle_states.0", "POLL"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_available_idle_states.1", "C1"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_available_idle_states.2", "C6"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_halt_polling", "500"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_halt_polling_state", "500"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_power.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_power" "this" {
+  cpu_halt_polling = "0"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("incusos_system_power.this", "cpu_max_idle_state"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_halt_polling", "0"),
+					resource.TestCheckResourceAttr("incusos_system_power.this", "cpu_halt_polling_state", "0"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemPowerHaltPollingInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_power" "this" {
+  cpu_halt_polling = "10001"
+}
+`,
+				ExpectError: regexp.MustCompile(`must be an integer between 0 and 10000`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_power" "this" {
+  cpu_halt_polling = "-1"
+}
+`,
+				ExpectError: regexp.MustCompile(`must be an integer between 0 and 10000`),
+			},
+		},
+	})
+}
+
+func TestAccSystemStorageDeviceRulesAndDriveState(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 4 * * 0"
+  trim_schedule  = "0 4 * * 6"
+  device_rules = [
+    {
+      match = {
+        transport = "fc"
+        vendor    = "DellEMC"
+        model     = "PowerStore*"
+      }
+      write_cache = "write through"
+      queue_depth = 64
+    },
+    {
+      match = {
+        wwn_prefix = "0x5000c500"
+      }
+      scheduler      = "mq-deadline"
+      nr_requests    = 256
+      max_sectors_kb = 512
+    }
+  ]
+}
+
+data "incusos_system_storage" "this" {
+  depends_on = [incusos_system_storage.this]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.#", "2"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.match.transport", "fc"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.match.vendor", "DellEMC"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.match.model", "PowerStore*"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.0.match.wwn_prefix"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.write_cache", "write through"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.queue_depth", "64"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.0.scheduler"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.1.match.wwn_prefix", "0x5000c500"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.1.scheduler", "mq-deadline"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.1.nr_requests", "256"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.1.max_sectors_kb", "512"),
+
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.#", "2"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.0.match.transport", "fc"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.transport", "nvme"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.queue.scheduler", "none"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.queue.write_cache", "write back"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.queue.fua", "true"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.queue.rotational", "false"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.queue.rq_affinity", "2"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.queue.nr_requests", "1023"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.queue.max_sectors_kb", "1280"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.queue.queue_depth", "64"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.smart.enabled", "true"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.smart.passed", "true"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.smart.media_errors", "0"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.smart.crc_errors", "1"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.0.smart.unsafe_shutdowns", "3"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "drives.1.transport", "nvme-tcp"),
+					resource.TestCheckNoResourceAttr("data.incusos_system_storage.this", "drives.1.queue.scheduler"),
+					resource.TestCheckNoResourceAttr("data.incusos_system_storage.this", "drives.1.smart.enabled"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_storage.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func TestAccSystemStorageDeviceRulesInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  device_rules = [
+    {
+      match       = {}
+      write_cache = "write through"
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must set at least one match field`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  device_rules = [
+    {
+      match = {
+        transport = "ide"
+      }
+      scheduler = "none"
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be one of \[fc,\s+iscsi,\s+nvme`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  device_rules = [
+    {
+      match = {
+        vendor = "[unterminated"
+      }
+      scheduler = "none"
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`invalid shell pattern`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  device_rules = [
+    {
+      match = {
+        transport = "nvme"
+      }
+      scheduler = "cfq"
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be one of \[none,\s+mq-deadline,\s+kyber,\s+bfq\]`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  device_rules = [
+    {
+      match = {
+        transport = "nvme"
+      }
+      write_cache = "invalid"
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be one of \[write\s+back,\s+write\s+through\]`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  device_rules = [
+    {
+      match = {
+        wwn_prefix = "0x"
+      }
+      write_cache = "write through"
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`non-empty WWN\s+prefix`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  device_rules = [
+    {
+      match = {
+        transport = "nvme"
+      }
+      queue_depth = -1
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`must be at least 0`),
+			},
+		},
+	})
+}
+
+func TestAccSystemStorageDeviceRulesOmittedPreservesExisting(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	mock.mu.Lock()
+	mock.storage.Config.DeviceRules = []osapi.SystemStorageDeviceRule{
+		{
+			Match: osapi.SystemStorageDeviceRuleMatch{
+				Transport: "fc",
+			},
+			QueueDepth: 64,
+		},
+	}
+	mock.mu.Unlock()
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 3 * * 0"
+  trim_schedule  = "0 4 * * 0"
+}
+
+data "incusos_system_storage" "this" {
+  depends_on = [incusos_system_storage.this]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "scrub_schedule", "0 3 * * 0"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.#"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.#", "1"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.0.match.transport", "fc"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.0.queue_depth", "64"),
+				),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 5 * * 0"
+  trim_schedule  = "0 4 * * 0"
+}
+
+data "incusos_system_storage" "this" {
+  depends_on = [incusos_system_storage.this]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "scrub_schedule", "0 5 * * 0"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.#"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.#", "1"),
+				),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 5 * * 0"
+  trim_schedule  = "0 4 * * 0"
+  device_rules   = []
+}
+
+data "incusos_system_storage" "this" {
+  depends_on = [incusos_system_storage.this]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.#", "0"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.#", "0"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemStorageDeviceRulesCopyFromDataSource(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	mock.mu.Lock()
+	mock.storage.Config.DeviceRules = []osapi.SystemStorageDeviceRule{
+		{
+			Match: osapi.SystemStorageDeviceRuleMatch{
+				Transport: "fc",
+			},
+			QueueDepth: 64,
+		},
+	}
+	mock.mu.Unlock()
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_system_storage" "source" {}
+
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 4 * * 0"
+  trim_schedule  = "0 4 * * 6"
+  device_rules   = data.incusos_system_storage.source.device_rules
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.#", "1"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.match.transport", "fc"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.queue_depth", "64"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.0.scheduler"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.0.write_cache"),
+				),
+			},
+		},
+	})
+}

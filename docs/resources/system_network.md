@@ -81,10 +81,12 @@ Optional:
 - `disable_ipv6_tso` (Boolean)
 - `half_duplex` (Boolean)
 - `rx_buffer_size` (String)
+- `rx_coalesce` (String) Delay in microseconds for receive interrupt coalescing (e.g., `0` for zero delay), or `adaptive`.
 - `rx_jumbo_buffer_size` (String)
 - `rx_mini_buffer_size` (String)
 - `speed` (Number)
 - `tx_buffer_size` (String)
+- `tx_coalesce` (String) Delay in microseconds for transmit interrupt coalescing (e.g., `0` for zero delay), or `adaptive`.
 - `wakeonlan` (Boolean)
 - `wakeonlan_modes` (List of String)
 - `wakeonlan_password` (String, Sensitive)
@@ -189,10 +191,12 @@ Optional:
 - `disable_ipv6_tso` (Boolean)
 - `half_duplex` (Boolean)
 - `rx_buffer_size` (String)
+- `rx_coalesce` (String) Delay in microseconds for receive interrupt coalescing (e.g., `0` for zero delay), or `adaptive`.
 - `rx_jumbo_buffer_size` (String)
 - `rx_mini_buffer_size` (String)
 - `speed` (Number)
 - `tx_buffer_size` (String)
+- `tx_coalesce` (String) Delay in microseconds for transmit interrupt coalescing (e.g., `0` for zero delay), or `adaptive`.
 - `wakeonlan` (Boolean)
 - `wakeonlan_modes` (List of String)
 - `wakeonlan_password` (String, Sensitive)

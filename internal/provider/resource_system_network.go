@@ -119,10 +119,12 @@ type systemNetworkEthernetModel struct {
 	DisableIPv6TSO         types.Bool   `tfsdk:"disable_ipv6_tso"`
 	HalfDuplex             types.Bool   `tfsdk:"half_duplex"`
 	RxBufferSize           types.String `tfsdk:"rx_buffer_size"`
+	RxCoalesce             types.String `tfsdk:"rx_coalesce"`
 	RxJumboBufferSize      types.String `tfsdk:"rx_jumbo_buffer_size"`
 	RxMiniBufferSize       types.String `tfsdk:"rx_mini_buffer_size"`
 	Speed                  types.Int64  `tfsdk:"speed"`
 	TxBufferSize           types.String `tfsdk:"tx_buffer_size"`
+	TxCoalesce             types.String `tfsdk:"tx_coalesce"`
 	WakeOnLAN              types.Bool   `tfsdk:"wakeonlan"`
 	WakeOnLANModes         types.List   `tfsdk:"wakeonlan_modes"`
 	WakeOnLANPassword      types.String `tfsdk:"wakeonlan_password"`
@@ -275,13 +277,27 @@ func networkEthernetAttr() schema.SingleNestedAttribute {
 			"disable_ipv6_tso":         schema.BoolAttribute{Optional: true},
 			"half_duplex":              schema.BoolAttribute{Optional: true},
 			"rx_buffer_size":           schema.StringAttribute{Optional: true},
-			"rx_jumbo_buffer_size":     schema.StringAttribute{Optional: true},
-			"rx_mini_buffer_size":      schema.StringAttribute{Optional: true},
-			"speed":                    schema.Int64Attribute{Optional: true},
-			"tx_buffer_size":           schema.StringAttribute{Optional: true},
-			"wakeonlan":                schema.BoolAttribute{Optional: true},
-			"wakeonlan_modes":          schema.ListAttribute{ElementType: types.StringType, Optional: true},
-			"wakeonlan_password":       schema.StringAttribute{Optional: true, Sensitive: true},
+			"rx_coalesce": schema.StringAttribute{
+				MarkdownDescription: "Delay in microseconds for receive interrupt coalescing (e.g., `0` for zero delay), or `adaptive`.",
+				Optional:            true,
+				Validators: []validator.String{
+					stringCoalesceValidator{},
+				},
+			},
+			"rx_jumbo_buffer_size": schema.StringAttribute{Optional: true},
+			"rx_mini_buffer_size":  schema.StringAttribute{Optional: true},
+			"speed":                schema.Int64Attribute{Optional: true},
+			"tx_buffer_size":       schema.StringAttribute{Optional: true},
+			"tx_coalesce": schema.StringAttribute{
+				MarkdownDescription: "Delay in microseconds for transmit interrupt coalescing (e.g., `0` for zero delay), or `adaptive`.",
+				Optional:            true,
+				Validators: []validator.String{
+					stringCoalesceValidator{},
+				},
+			},
+			"wakeonlan":          schema.BoolAttribute{Optional: true},
+			"wakeonlan_modes":    schema.ListAttribute{ElementType: types.StringType, Optional: true},
+			"wakeonlan_password": schema.StringAttribute{Optional: true, Sensitive: true},
 		},
 	}
 }
@@ -1117,10 +1133,12 @@ func ethernetToAPI(ctx context.Context, e *systemNetworkEthernetModel, diags *di
 		DisableIPv6TSO:         e.DisableIPv6TSO.ValueBool(),
 		HalfDuplex:             e.HalfDuplex.ValueBool(),
 		RxBufferSize:           e.RxBufferSize.ValueString(),
+		RxCoalesce:             e.RxCoalesce.ValueString(),
 		RxJumboBufferSize:      e.RxJumboBufferSize.ValueString(),
 		RxMiniBufferSize:       e.RxMiniBufferSize.ValueString(),
 		Speed:                  int(e.Speed.ValueInt64()),
 		TxBufferSize:           e.TxBufferSize.ValueString(),
+		TxCoalesce:             e.TxCoalesce.ValueString(),
 		WakeOnLAN:              e.WakeOnLAN.ValueBool(),
 		WakeOnLANModes:         listToStringSlice(ctx, e.WakeOnLANModes, diags),
 		WakeOnLANPassword:      e.WakeOnLANPassword.ValueString(),
@@ -1141,10 +1159,12 @@ func ethernetFromAPI(ctx context.Context, e *osapi.SystemNetworkEthernet, prev *
 		DisableIPv6TSO:         boolValueOrNull(e.DisableIPv6TSO, prev == nil || prev.DisableIPv6TSO.IsNull()),
 		HalfDuplex:             boolValueOrNull(e.HalfDuplex, prev == nil || prev.HalfDuplex.IsNull()),
 		RxBufferSize:           stringValueOrNull(e.RxBufferSize, prev == nil || prev.RxBufferSize.IsNull()),
+		RxCoalesce:             stringValueOrNull(e.RxCoalesce, prev == nil || prev.RxCoalesce.IsNull()),
 		RxJumboBufferSize:      stringValueOrNull(e.RxJumboBufferSize, prev == nil || prev.RxJumboBufferSize.IsNull()),
 		RxMiniBufferSize:       stringValueOrNull(e.RxMiniBufferSize, prev == nil || prev.RxMiniBufferSize.IsNull()),
 		Speed:                  intValueOrNull(e.Speed, prev == nil || prev.Speed.IsNull()),
 		TxBufferSize:           stringValueOrNull(e.TxBufferSize, prev == nil || prev.TxBufferSize.IsNull()),
+		TxCoalesce:             stringValueOrNull(e.TxCoalesce, prev == nil || prev.TxCoalesce.IsNull()),
 		WakeOnLAN:              boolValueOrNull(e.WakeOnLAN, prev == nil || prev.WakeOnLAN.IsNull()),
 		WakeOnLANModes:         stringSliceToList(ctx, e.WakeOnLANModes, prev == nil || prev.WakeOnLANModes.IsNull(), diags),
 		WakeOnLANPassword:      stringValueOrNull(e.WakeOnLANPassword, prev == nil || prev.WakeOnLANPassword.IsNull()),

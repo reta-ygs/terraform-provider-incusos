@@ -18,6 +18,7 @@ Manages the IncusOS NVMe-oF service (`/1.0/services/nvme`).
 ### Optional
 
 - `enabled` (Boolean)
+- `io_policy` (String) How I/O is spread across the paths of a subsystem with more than one (`numa`, `round-robin`, or `queue-depth`). Defaults to `queue-depth` when unset.
 - `targets` (Attributes List) (see [below for nested schema](#nestedatt--targets))
 
 ### Read-Only
@@ -25,6 +26,7 @@ Manages the IncusOS NVMe-oF service (`/1.0/services/nvme`).
 - `host_id` (String)
 - `host_nqn` (String)
 - `id` (String) The ID of this resource.
+- `subsystems` (Attributes List) Local NVMe subsystems and their multipath I/O policy and controllers reported by the host. (see [below for nested schema](#nestedatt--subsystems))
 
 <a id="nestedatt--targets"></a>
 ### Nested Schema for `targets`
@@ -39,3 +41,25 @@ Optional:
 - `host_address` (String)
 - `nqn` (String)
 - `port` (Number)
+
+
+<a id="nestedatt--subsystems"></a>
+### Nested Schema for `subsystems`
+
+Read-Only:
+
+- `controllers` (Attributes List) (see [below for nested schema](#nestedatt--subsystems--controllers))
+- `io_policy` (String)
+- `name` (String)
+- `nqn` (String)
+
+<a id="nestedatt--subsystems--controllers"></a>
+### Nested Schema for `subsystems.controllers`
+
+Read-Only:
+
+- `address` (String)
+- `name` (String)
+- `namespaces` (List of String)
+- `state` (String)
+- `transport` (String)

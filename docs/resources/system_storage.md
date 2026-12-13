@@ -3,12 +3,12 @@
 page_title: "incusos_system_storage Resource - incusos"
 subcategory: ""
 description: |-
-  Manages IncusOS host storage maintenance schedules (scrub_schedule, trim_schedule) at /1.0/system/storage. To manage individual ZFS pools or volumes, use incusos_system_storage_pool and incusos_system_storage_volume.
+  Manages IncusOS host storage configuration (scrub_schedule, trim_schedule, and device_rules) at /1.0/system/storage. To manage individual ZFS pools or volumes, use incusos_system_storage_pool and incusos_system_storage_volume.
 ---
 
 # incusos_system_storage (Resource)
 
-Manages IncusOS host storage maintenance schedules (`scrub_schedule`, `trim_schedule`) at `/1.0/system/storage`. To manage individual ZFS pools or volumes, use `incusos_system_storage_pool` and `incusos_system_storage_volume`.
+Manages IncusOS host storage configuration (`scrub_schedule`, `trim_schedule`, and `device_rules`) at `/1.0/system/storage`. To manage individual ZFS pools or volumes, use `incusos_system_storage_pool` and `incusos_system_storage_volume`.
 
 
 
@@ -17,9 +17,35 @@ Manages IncusOS host storage maintenance schedules (`scrub_schedule`, `trim_sche
 
 ### Optional
 
+- `device_rules` (Attributes List) Ordered list of device rules overriding request queue settings of matching drives. (see [below for nested schema](#nestedatt--device_rules))
 - `scrub_schedule` (String) Cron expression for scheduled ZFS pool scrubs.
 - `trim_schedule` (String) Cron expression for scheduled ZFS pool trims.
 
 ### Read-Only
 
 - `id` (String) The ID of this resource.
+
+<a id="nestedatt--device_rules"></a>
+### Nested Schema for `device_rules`
+
+Required:
+
+- `match` (Attributes) Criteria selecting drives this rule applies to; all set fields must match, and at least one field must be set. (see [below for nested schema](#nestedatt--device_rules--match))
+
+Optional:
+
+- `max_sectors_kb` (Number) Kernel `queue/max_sectors_kb` value.
+- `nr_requests` (Number) Kernel `queue/nr_requests` value.
+- `queue_depth` (Number) Kernel `device/queue_depth` value.
+- `scheduler` (String) I/O scheduler (`none`, `mq-deadline`, `kyber`, or `bfq`).
+- `write_cache` (String) Write cache mode (`write back` or `write through`).
+
+<a id="nestedatt--device_rules--match"></a>
+### Nested Schema for `device_rules.match`
+
+Optional:
+
+- `model` (String) Shell pattern matched against the drive model.
+- `transport` (String) Drive transport (`fc`, `iscsi`, `nvme`, `nvme-fc`, `nvme-rdma`, `nvme-tcp`, `sas`, `sata`, `scsi`, `usb`, or `virtio`).
+- `vendor` (String) Shell pattern matched against the drive vendor.
+- `wwn_prefix` (String) Prefix of the WWN of the drive.

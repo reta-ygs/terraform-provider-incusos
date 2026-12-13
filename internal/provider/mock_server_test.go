@@ -125,6 +125,27 @@ func newMockIncusOSServer(t *testing.T) *mockIncusOSServer {
 						Bus:             "nvme",
 						CapacityInBytes: 1000204886016,
 						Boot:            true,
+						Transport:       "nvme",
+						Queue: &osapi.SystemStorageDriveQueue{
+							Scheduler:    "none",
+							WriteCache:   "write back",
+							FUA:          true,
+							Rotational:   false,
+							RqAffinity:   2,
+							NrRequests:   1023,
+							MaxSectorsKB: 1280,
+							QueueDepth:   64,
+						},
+						SMART: &osapi.SystemStorageDriveSMART{
+							Enabled:            true,
+							Passed:             true,
+							PowerOnHours:       1200,
+							TemperatureCelsius: 38,
+							PercentageUsed:     2,
+							MediaErrors:        0,
+							CRCErrors:          1,
+							UnsafeShutdowns:    3,
+						},
 					},
 					{
 						ID:              "/dev/disk/by-id/nvme-test-1",
@@ -133,6 +154,7 @@ func newMockIncusOSServer(t *testing.T) *mockIncusOSServer {
 						SerialNumber:    "SN0002",
 						Bus:             "nvme",
 						CapacityInBytes: 2000398934016,
+						Transport:       "nvme-tcp",
 					},
 				},
 			},
@@ -142,6 +164,10 @@ func newMockIncusOSServer(t *testing.T) *mockIncusOSServer {
 				Clock: &osapi.SystemKernelStateClock{
 					Source:           "tsc",
 					AvailableSources: []string{"tsc", "hpet"},
+				},
+				Memory: &osapi.SystemKernelStateMemory{
+					NUMABalancing:        "enabled",
+					TransparentHugepages: "madvise",
 				},
 			},
 		},
@@ -154,6 +180,9 @@ func newMockIncusOSServer(t *testing.T) *mockIncusOSServer {
 					EnergyPerformancePreference:           "balance_performance",
 					EnergyPerformanceAvailablePreferences: []string{"performance", "balance_performance", "power"},
 					FrequencyBoosting:                     "enabled",
+					MaxIdleState:                          "C6",
+					AvailableIdleStates:                   []string{"POLL", "C1", "C6"},
+					HaltPolling:                           "200",
 				},
 			},
 		},
@@ -213,7 +242,28 @@ func newMockIncusOSServer(t *testing.T) *mockIncusOSServer {
 	m.services["lvm"] = mustMarshal(osapi.ServiceLVM{})
 	m.services["multipath"] = mustMarshal(osapi.ServiceMultipath{})
 	m.services["netbird"] = mustMarshal(osapi.ServiceNetbird{})
-	m.services["nvme"] = mustMarshal(osapi.ServiceNVME{State: osapi.ServiceNVMEState{HostID: "host-uuid-1", HostNQN: "nqn.2014-08.org.nvmexpress:uuid:host-uuid-1"}})
+	m.services["nvme"] = mustMarshal(osapi.ServiceNVME{
+		State: osapi.ServiceNVMEState{
+			HostID:  "host-uuid-1",
+			HostNQN: "nqn.2014-08.org.nvmexpress:uuid:host-uuid-1",
+			Subsystems: []osapi.ServiceNVMESubsystem{
+				{
+					Name:     "nvme-subsys0",
+					NQN:      "nqn.2026-01.org.incusos:subsys0",
+					IOPolicy: "queue-depth",
+					Controllers: []osapi.ServiceNVMEController{
+						{
+							Name:       "nvme0",
+							Transport:  "tcp",
+							Address:    "traddr=192.0.2.41,trsvcid=4420",
+							State:      "live",
+							Namespaces: []string{"nvme0n1"},
+						},
+					},
+				},
+			},
+		},
+	})
 	m.services["ovn"] = mustMarshal(osapi.ServiceOVN{})
 	m.services["tailscale"] = mustMarshal(osapi.ServiceTailscale{State: osapi.ServiceTailscaleState{BackendState: osapi.ServiceTailscaleBackendStateRunning, TailnetName: "example.ts.net", Version: "1.102.5"}})
 	m.services["usbip"] = mustMarshal(osapi.ServiceUSBIP{})
@@ -365,6 +415,7 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		m.storage.Config.ScrubSchedule = req.Config.ScrubSchedule
 		m.storage.Config.TrimSchedule = req.Config.TrimSchedule
+		m.storage.Config.DeviceRules = req.Config.DeviceRules
 		for i := range req.Config.Pools {
 			req.Config.Pools[i].Managed = true
 			req.Config.Pools[i].State = "ONLINE"
@@ -442,6 +493,17 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 		var req osapi.SystemKernel
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		m.kernel.Config = req.Config
+		if m.kernel.State.Memory == nil {
+			m.kernel.State.Memory = &osapi.SystemKernelStateMemory{}
+		}
+		if req.Config.Memory != nil && req.Config.Memory.NUMABalancing != "" {
+			m.kernel.State.Memory.NUMABalancing = req.Config.Memory.NUMABalancing
+		}
+		if req.Config.Memory != nil && req.Config.Memory.TransparentHugepages != "" {
+			m.kernel.State.Memory.TransparentHugepages = req.Config.Memory.TransparentHugepages
+		} else {
+			m.kernel.State.Memory.TransparentHugepages = "madvise"
+		}
 		writeSync(w, map[string]any{})
 	case "/1.0/system/logging":
 		if r.Method == http.MethodGet {
@@ -465,6 +527,14 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			m.power.State.CPU.FrequencyBoosting = req.Config.CPU.FrequencyBoosting
+		}
+		if req.Config.CPU != nil && req.Config.CPU.MaxIdleState != "" {
+			m.power.State.CPU.MaxIdleState = req.Config.CPU.MaxIdleState
+		}
+		if req.Config.CPU != nil && req.Config.CPU.HaltPolling != "" {
+			m.power.State.CPU.HaltPolling = req.Config.CPU.HaltPolling
+		} else {
+			m.power.State.CPU.HaltPolling = "200"
 		}
 		if req.Config.Screen != nil {
 			if req.Config.Screen.BlankTimeout < 0 || req.Config.Screen.BlankTimeout > 60 {
@@ -621,6 +691,19 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 				oldMap["config"] = cfg
 			}
 			merged, _ := json.Marshal(oldMap)
+			if name == "nvme" {
+				var nvme osapi.ServiceNVME
+				if json.Unmarshal(merged, &nvme) == nil {
+					policy := nvme.Config.IOPolicy
+					if policy == "" {
+						policy = "queue-depth"
+					}
+					for i := range nvme.State.Subsystems {
+						nvme.State.Subsystems[i].IOPolicy = policy
+					}
+					merged, _ = json.Marshal(nvme)
+				}
+			}
 			m.services[name] = merged
 			writeSync(w, map[string]any{})
 			return

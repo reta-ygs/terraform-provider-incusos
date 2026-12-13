@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	osapi "github.com/lxc/incus-os/incus-osd/api"
 
@@ -25,15 +26,17 @@ type systemKernelResource struct {
 }
 
 type systemKernelModel struct {
-	ID               types.String          `tfsdk:"id"`
-	BlacklistModules types.List            `tfsdk:"blacklist_modules"`
-	Console          []systemKernelConsole `tfsdk:"console"`
-	CPU              *systemKernelCPU      `tfsdk:"cpu"`
-	Memory           *systemKernelMemory   `tfsdk:"memory"`
-	Network          *systemKernelNetwork  `tfsdk:"network"`
-	PCI              *systemKernelPCI      `tfsdk:"pci"`
-	ZFS              *systemKernelZFS      `tfsdk:"zfs"`
-	ClockSource      types.String          `tfsdk:"clock_source"`
+	ID                         types.String          `tfsdk:"id"`
+	BlacklistModules           types.List            `tfsdk:"blacklist_modules"`
+	Console                    []systemKernelConsole `tfsdk:"console"`
+	CPU                        *systemKernelCPU      `tfsdk:"cpu"`
+	Memory                     *systemKernelMemory   `tfsdk:"memory"`
+	Network                    *systemKernelNetwork  `tfsdk:"network"`
+	PCI                        *systemKernelPCI      `tfsdk:"pci"`
+	ZFS                        *systemKernelZFS      `tfsdk:"zfs"`
+	ClockSource                types.String          `tfsdk:"clock_source"`
+	MemoryNUMABalancing        types.String          `tfsdk:"memory_numa_balancing"`
+	MemoryTransparentHugepages types.String          `tfsdk:"memory_transparent_hugepages"`
 }
 
 type systemKernelConsole struct {
@@ -43,11 +46,14 @@ type systemKernelConsole struct {
 
 type systemKernelCPU struct {
 	DisableThermalProtection types.Bool `tfsdk:"disable_thermal_protection"`
+	InterruptBalancing       types.Bool `tfsdk:"interrupt_balancing"`
 }
 
 type systemKernelMemory struct {
-	PersistentHugepages types.Int64  `tfsdk:"persistent_hugepages"`
-	ZramSwapSize        types.String `tfsdk:"zram_swap_size"`
+	NUMABalancing        types.String `tfsdk:"numa_balancing"`
+	PersistentHugepages  types.Int64  `tfsdk:"persistent_hugepages"`
+	TransparentHugepages types.String `tfsdk:"transparent_hugepages"`
+	ZramSwapSize         types.String `tfsdk:"zram_swap_size"`
 }
 
 type systemKernelNetwork struct {
@@ -117,14 +123,32 @@ func (r *systemKernelResource) Schema(_ context.Context, _ resource.SchemaReques
 				Optional:            true,
 				Attributes: map[string]schema.Attribute{
 					"disable_thermal_protection": schema.BoolAttribute{Optional: true},
+					"interrupt_balancing": schema.BoolAttribute{
+						MarkdownDescription: "When `true`, starts the `irqbalance` daemon to spread device interrupts across CPUs based on load.",
+						Optional:            true,
+					},
 				},
 			},
 			"memory": schema.SingleNestedAttribute{
 				MarkdownDescription: "Memory-specific kernel configuration.",
 				Optional:            true,
 				Attributes: map[string]schema.Attribute{
+					"numa_balancing": schema.StringAttribute{
+						MarkdownDescription: "Automatic NUMA balancing mode (`enabled` or `disabled`). Uses the kernel default when unset.",
+						Optional:            true,
+						Validators: []validator.String{
+							stringOneOfValidator{allowed: []string{"enabled", "disabled"}},
+						},
+					},
 					"persistent_hugepages": schema.Int64Attribute{Optional: true},
-					"zram_swap_size":       schema.StringAttribute{Optional: true},
+					"transparent_hugepages": schema.StringAttribute{
+						MarkdownDescription: "Transparent hugepages mode (`always`, `madvise`, or `never`). Defaults to `madvise` when unset.",
+						Optional:            true,
+						Validators: []validator.String{
+							stringOneOfValidator{allowed: []string{"always", "madvise", "never"}},
+						},
+					},
+					"zram_swap_size": schema.StringAttribute{Optional: true},
 				},
 			},
 			"network": schema.SingleNestedAttribute{
@@ -173,6 +197,14 @@ func (r *systemKernelResource) Schema(_ context.Context, _ resource.SchemaReques
 			},
 			"clock_source": schema.StringAttribute{
 				MarkdownDescription: "Current kernel timekeeping clock source.",
+				Computed:            true,
+			},
+			"memory_numa_balancing": schema.StringAttribute{
+				MarkdownDescription: "Current automatic NUMA balancing state reported by the host (`enabled`, `disabled`, or empty if unavailable).",
+				Computed:            true,
+			},
+			"memory_transparent_hugepages": schema.StringAttribute{
+				MarkdownDescription: "Current transparent hugepages mode reported by the host (`always`, `madvise`, `never`, or empty if unavailable).",
 				Computed:            true,
 			},
 		},
@@ -275,13 +307,16 @@ func (m *systemKernelModel) toAPI(ctx context.Context, diags *diag.Diagnostics) 
 	if m.CPU != nil {
 		cfg.CPU = &osapi.SystemKernelConfigCPU{
 			DisableThermalProtection: m.CPU.DisableThermalProtection.ValueBool(),
+			InterruptBalancing:       m.CPU.InterruptBalancing.ValueBool(),
 		}
 	}
 
 	if m.Memory != nil {
 		cfg.Memory = &osapi.SystemKernelConfigMemory{
-			PersistentHugepages: int(m.Memory.PersistentHugepages.ValueInt64()),
-			ZramSwapSize:        m.Memory.ZramSwapSize.ValueString(),
+			NUMABalancing:        m.Memory.NUMABalancing.ValueString(),
+			PersistentHugepages:  int(m.Memory.PersistentHugepages.ValueInt64()),
+			TransparentHugepages: m.Memory.TransparentHugepages.ValueString(),
+			ZramSwapSize:         m.Memory.ZramSwapSize.ValueString(),
 		}
 	}
 
@@ -354,20 +389,22 @@ func (r *systemKernelResource) readIntoModel(ctx context.Context, model *systemK
 	}
 
 	if res.Config.CPU != nil {
-		wasNull := model.CPU == nil || model.CPU.DisableThermalProtection.IsNull()
+		prev := model.CPU
 		model.CPU = &systemKernelCPU{
-			DisableThermalProtection: boolValueOrNull(res.Config.CPU.DisableThermalProtection, wasNull),
+			DisableThermalProtection: boolValueOrNull(res.Config.CPU.DisableThermalProtection, prev == nil || prev.DisableThermalProtection.IsNull()),
+			InterruptBalancing:       boolValueOrNull(res.Config.CPU.InterruptBalancing, prev == nil || prev.InterruptBalancing.IsNull()),
 		}
 	} else {
 		model.CPU = nil
 	}
 
 	if res.Config.Memory != nil {
-		wasHPNull := model.Memory == nil || model.Memory.PersistentHugepages.IsNull()
-		wasZramNull := model.Memory == nil || model.Memory.ZramSwapSize.IsNull()
+		prev := model.Memory
 		model.Memory = &systemKernelMemory{
-			PersistentHugepages: intValueOrNull(res.Config.Memory.PersistentHugepages, wasHPNull),
-			ZramSwapSize:        stringValueOrNull(res.Config.Memory.ZramSwapSize, wasZramNull),
+			NUMABalancing:        stringValueOrNull(res.Config.Memory.NUMABalancing, prev == nil || prev.NUMABalancing.IsNull()),
+			PersistentHugepages:  intValueOrNull(res.Config.Memory.PersistentHugepages, prev == nil || prev.PersistentHugepages.IsNull()),
+			TransparentHugepages: stringValueOrNull(res.Config.Memory.TransparentHugepages, prev == nil || prev.TransparentHugepages.IsNull()),
+			ZramSwapSize:         stringValueOrNull(res.Config.Memory.ZramSwapSize, prev == nil || prev.ZramSwapSize.IsNull()),
 		}
 	} else {
 		model.Memory = nil
@@ -429,5 +466,13 @@ func (r *systemKernelResource) readIntoModel(ctx context.Context, model *systemK
 		model.ClockSource = types.StringValue(res.State.Clock.Source)
 	} else {
 		model.ClockSource = types.StringValue("")
+	}
+
+	if res.State.Memory != nil {
+		model.MemoryNUMABalancing = types.StringValue(res.State.Memory.NUMABalancing)
+		model.MemoryTransparentHugepages = types.StringValue(res.State.Memory.TransparentHugepages)
+	} else {
+		model.MemoryNUMABalancing = types.StringValue("")
+		model.MemoryTransparentHugepages = types.StringValue("")
 	}
 }
