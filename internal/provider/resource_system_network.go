@@ -278,7 +278,7 @@ func networkEthernetAttr() schema.SingleNestedAttribute {
 			"half_duplex":              schema.BoolAttribute{Optional: true},
 			"rx_buffer_size":           schema.StringAttribute{Optional: true},
 			"rx_coalesce": schema.StringAttribute{
-				MarkdownDescription: "Maximum delay in microseconds for receive interrupt coalescing (`0` disables coalescing), or `adaptive`.",
+				MarkdownDescription: "Delay in microseconds for receive interrupt coalescing (e.g., `0` for zero delay), or `adaptive`.",
 				Optional:            true,
 				Validators: []validator.String{
 					stringCoalesceValidator{},
@@ -289,7 +289,7 @@ func networkEthernetAttr() schema.SingleNestedAttribute {
 			"speed":                schema.Int64Attribute{Optional: true},
 			"tx_buffer_size":       schema.StringAttribute{Optional: true},
 			"tx_coalesce": schema.StringAttribute{
-				MarkdownDescription: "Maximum delay in microseconds for transmit interrupt coalescing (`0` disables coalescing), or `adaptive`.",
+				MarkdownDescription: "Delay in microseconds for transmit interrupt coalescing (e.g., `0` for zero delay), or `adaptive`.",
 				Optional:            true,
 				Validators: []validator.String{
 					stringCoalesceValidator{},

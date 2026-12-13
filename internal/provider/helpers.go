@@ -326,3 +326,28 @@ func (v stringPathPatternValidator) ValidateString(_ context.Context, req valida
 		)
 	}
 }
+
+type stringWWNPrefixValidator struct{}
+
+func (v stringWWNPrefixValidator) Description(_ context.Context) string {
+	return `value must contain a non-empty WWN prefix after any leading "0x"`
+}
+
+func (v stringWWNPrefixValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v stringWWNPrefixValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	raw := req.ConfigValue.ValueString()
+	if strings.TrimPrefix(raw, "0x") == "" {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid WWN Prefix",
+			fmt.Sprintf(`Attribute %s must contain a non-empty WWN prefix after any leading "0x", got: %q`, req.Path, raw),
+		)
+	}
+}

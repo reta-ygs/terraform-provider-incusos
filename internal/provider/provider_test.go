@@ -2216,6 +2216,21 @@ resource "incusos_system_storage" "this" {
   device_rules = [
     {
       match = {
+        wwn_prefix = "0x"
+      }
+      write_cache = "write through"
+    }
+  ]
+}
+`,
+				ExpectError: regexp.MustCompile(`non-empty WWN\s+prefix`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  device_rules = [
+    {
+      match = {
         transport = "nvme"
       }
       queue_depth = -1
@@ -2224,6 +2239,117 @@ resource "incusos_system_storage" "this" {
 }
 `,
 				ExpectError: regexp.MustCompile(`must be at least 0`),
+			},
+		},
+	})
+}
+
+func TestAccSystemStorageDeviceRulesOmittedPreservesExisting(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	mock.mu.Lock()
+	mock.storage.Config.DeviceRules = []osapi.SystemStorageDeviceRule{
+		{
+			Match: osapi.SystemStorageDeviceRuleMatch{
+				Transport: "fc",
+			},
+			QueueDepth: 64,
+		},
+	}
+	mock.mu.Unlock()
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 3 * * 0"
+  trim_schedule  = "0 4 * * 0"
+}
+
+data "incusos_system_storage" "this" {
+  depends_on = [incusos_system_storage.this]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "scrub_schedule", "0 3 * * 0"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.#"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.#", "1"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.0.match.transport", "fc"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.0.queue_depth", "64"),
+				),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 5 * * 0"
+  trim_schedule  = "0 4 * * 0"
+}
+
+data "incusos_system_storage" "this" {
+  depends_on = [incusos_system_storage.this]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "scrub_schedule", "0 5 * * 0"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.#"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.#", "1"),
+				),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 5 * * 0"
+  trim_schedule  = "0 4 * * 0"
+  device_rules   = []
+}
+
+data "incusos_system_storage" "this" {
+  depends_on = [incusos_system_storage.this]
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.#", "0"),
+					resource.TestCheckResourceAttr("data.incusos_system_storage.this", "device_rules.#", "0"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemStorageDeviceRulesCopyFromDataSource(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	mock.mu.Lock()
+	mock.storage.Config.DeviceRules = []osapi.SystemStorageDeviceRule{
+		{
+			Match: osapi.SystemStorageDeviceRuleMatch{
+				Transport: "fc",
+			},
+			QueueDepth: 64,
+		},
+	}
+	mock.mu.Unlock()
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_system_storage" "source" {}
+
+resource "incusos_system_storage" "this" {
+  scrub_schedule = "0 4 * * 0"
+  trim_schedule  = "0 4 * * 6"
+  device_rules   = data.incusos_system_storage.source.device_rules
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.#", "1"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.match.transport", "fc"),
+					resource.TestCheckResourceAttr("incusos_system_storage.this", "device_rules.0.queue_depth", "64"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.0.scheduler"),
+					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.0.write_cache"),
+				),
 			},
 		},
 	})

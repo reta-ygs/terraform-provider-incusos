@@ -308,22 +308,7 @@ func (d *systemStorageDataSource) Read(ctx context.Context, _ datasource.ReadReq
 		})
 	}
 
-	deviceRules := make([]systemStorageDeviceRuleModel, 0, len(res.Config.DeviceRules))
-	for _, r := range res.Config.DeviceRules {
-		deviceRules = append(deviceRules, systemStorageDeviceRuleModel{
-			Match: systemStorageDeviceRuleMatchModel{
-				Transport: types.StringValue(r.Match.Transport),
-				Vendor:    types.StringValue(r.Match.Vendor),
-				Model:     types.StringValue(r.Match.Model),
-				WWNPrefix: types.StringValue(r.Match.WWNPrefix),
-			},
-			Scheduler:    types.StringValue(r.Scheduler),
-			WriteCache:   types.StringValue(r.WriteCache),
-			NrRequests:   types.Int64Value(int64(r.NrRequests)),
-			MaxSectorsKB: types.Int64Value(int64(r.MaxSectorsKB)),
-			QueueDepth:   types.Int64Value(int64(r.QueueDepth)),
-		})
-	}
+	deviceRules := deviceRulesFromAPI(res.Config.DeviceRules, []systemStorageDeviceRuleModel{})
 
 	poolNames := make([]string, 0, len(res.Config.Pools))
 	for _, p := range res.Config.Pools {

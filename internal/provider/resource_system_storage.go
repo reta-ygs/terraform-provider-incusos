@@ -114,6 +114,9 @@ func (r *systemStorageResource) Schema(_ context.Context, _ resource.SchemaReque
 								"wwn_prefix": schema.StringAttribute{
 									MarkdownDescription: "Prefix of the WWN of the drive.",
 									Optional:            true,
+									Validators: []validator.String{
+										stringWWNPrefixValidator{},
+									},
 								},
 							},
 						},
@@ -189,8 +192,14 @@ func (r *systemStorageResource) ValidateConfig(ctx context.Context, req resource
 				hasUnknown = true
 				break
 			}
-			if !s.IsNull() && s.ValueString() != "" {
-				hasNonEmpty = true
+			if !s.IsNull() {
+				val := s.ValueString()
+				if field == "wwn_prefix" {
+					val = strings.TrimPrefix(val, "0x")
+				}
+				if val != "" {
+					hasNonEmpty = true
+				}
 			}
 		}
 
@@ -221,7 +230,7 @@ func (r *systemStorageResource) Create(ctx context.Context, req resource.CreateR
 		return
 	}
 
-	r.readIntoModel(ctx, &plan, &resp.Diagnostics)
+	r.readIntoModel(ctx, &plan, plan.DeviceRules != nil, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -236,7 +245,13 @@ func (r *systemStorageResource) Read(ctx context.Context, req resource.ReadReque
 		return
 	}
 
-	r.readIntoModel(ctx, &state, &resp.Diagnostics)
+	importing := false
+	if raw, d := req.Private.GetKey(ctx, "importing"); !d.HasError() && len(raw) > 0 {
+		importing = true
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, "importing", nil)...)
+	}
+
+	r.readIntoModel(ctx, &state, importing || state.DeviceRules != nil, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -257,7 +272,7 @@ func (r *systemStorageResource) Update(ctx context.Context, req resource.UpdateR
 		return
 	}
 
-	r.readIntoModel(ctx, &plan, &resp.Diagnostics)
+	r.readIntoModel(ctx, &plan, plan.DeviceRules != nil, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -266,10 +281,11 @@ func (r *systemStorageResource) Update(ctx context.Context, req resource.UpdateR
 }
 
 func (r *systemStorageResource) Delete(_ context.Context, _ resource.DeleteRequest, _ *resource.DeleteResponse) {
-	// Removing from state leaves existing host pools and schedules untouched.
+	// Removing from state leaves existing host pools, schedules, and device rules untouched.
 }
 
 func (r *systemStorageResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, "importing", []byte("1"))...)
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
@@ -278,7 +294,9 @@ func (r *systemStorageResource) applySchedules(ctx context.Context, plan *system
 	return r.client.MutateSystemStorage(ctx, func(current *osapi.SystemStorage) error {
 		current.Config.ScrubSchedule = plan.ScrubSchedule.ValueString()
 		current.Config.TrimSchedule = plan.TrimSchedule.ValueString()
-		current.Config.DeviceRules = deviceRulesToAPI(plan.DeviceRules)
+		if plan.DeviceRules != nil {
+			current.Config.DeviceRules = deviceRulesToAPI(plan.DeviceRules)
+		}
 
 		return nil
 	})
@@ -343,7 +361,7 @@ func deviceRulesFromAPI(in []osapi.SystemStorageDeviceRule, prev []systemStorage
 	return out
 }
 
-func (r *systemStorageResource) readIntoModel(ctx context.Context, model *systemStorageModel, diags *diag.Diagnostics) {
+func (r *systemStorageResource) readIntoModel(ctx context.Context, model *systemStorageModel, manageDeviceRules bool, diags *diag.Diagnostics) {
 	res, err := r.client.GetSystemStorage(ctx)
 	if err != nil {
 		diags.AddError("Failed to read system storage", err.Error())
@@ -354,7 +372,9 @@ func (r *systemStorageResource) readIntoModel(ctx context.Context, model *system
 	model.ID = types.StringValue("system-storage")
 	model.ScrubSchedule = stringValueOrNull(res.Config.ScrubSchedule, model.ScrubSchedule.IsNull())
 	model.TrimSchedule = stringValueOrNull(res.Config.TrimSchedule, model.TrimSchedule.IsNull())
-	model.DeviceRules = deviceRulesFromAPI(res.Config.DeviceRules, model.DeviceRules)
+	if manageDeviceRules {
+		model.DeviceRules = deviceRulesFromAPI(res.Config.DeviceRules, model.DeviceRules)
+	}
 }
 
 // --- incusos_system_storage_pool ---
