@@ -29,10 +29,15 @@ type systemPowerModel struct {
 	CPUScalingGovernor             types.String `tfsdk:"cpu_scaling_governor"`
 	CPUEnergyPerformancePreference types.String `tfsdk:"cpu_energy_performance_preference"`
 	CPUFrequencyBoosting           types.String `tfsdk:"cpu_frequency_boosting"`
+	CPUMaxIdleState                types.String `tfsdk:"cpu_max_idle_state"`
+	CPUHaltPolling                 types.String `tfsdk:"cpu_halt_polling"`
 	CPUScalingDriver               types.String `tfsdk:"cpu_scaling_driver"`
 	CPUAvailableGovernors          types.List   `tfsdk:"cpu_available_governors"`
 	CPUAvailablePreferences        types.List   `tfsdk:"cpu_available_preferences"`
 	CPUFrequencyBoostingState      types.String `tfsdk:"cpu_frequency_boosting_state"`
+	CPUMaxIdleStateState           types.String `tfsdk:"cpu_max_idle_state_state"`
+	CPUAvailableIdleStates         types.List   `tfsdk:"cpu_available_idle_states"`
+	CPUHaltPollingState            types.String `tfsdk:"cpu_halt_polling_state"`
 	ScreenBlankTimeout             types.Int64  `tfsdk:"screen_blank_timeout"`
 }
 
@@ -69,6 +74,17 @@ func (r *systemPowerResource) Schema(_ context.Context, _ resource.SchemaRequest
 					stringOneOfValidator{allowed: []string{"enabled", "disabled"}},
 				},
 			},
+			"cpu_max_idle_state": schema.StringAttribute{
+				MarkdownDescription: "Deepest CPU idle state the CPUs may enter (must be one of `cpu_available_idle_states`). Deeper states are disabled to lower wake-up latency.",
+				Optional:            true,
+			},
+			"cpu_halt_polling": schema.StringAttribute{
+				MarkdownDescription: "How long, in microseconds, an idle virtual CPU is polled before its thread is put to sleep (`0` to `10000`; `0` disables polling). Uses the kernel default when unset.",
+				Optional:            true,
+				Validators: []validator.String{
+					stringUintBetweenValidator{min: 0, max: 10000},
+				},
+			},
 			"cpu_scaling_driver": schema.StringAttribute{
 				MarkdownDescription: "Active CPU scaling driver reported by the host.",
 				Computed:            true,
@@ -85,6 +101,19 @@ func (r *systemPowerResource) Schema(_ context.Context, _ resource.SchemaRequest
 			},
 			"cpu_frequency_boosting_state": schema.StringAttribute{
 				MarkdownDescription: "Current CPU frequency boosting state reported by the host (`enabled`, `disabled`, or empty if unsupported).",
+				Computed:            true,
+			},
+			"cpu_max_idle_state_state": schema.StringAttribute{
+				MarkdownDescription: "Current deepest enabled CPU idle state reported by the host.",
+				Computed:            true,
+			},
+			"cpu_available_idle_states": schema.ListAttribute{
+				MarkdownDescription: "Available CPU idle states reported by the host, shallowest first.",
+				ElementType:         types.StringType,
+				Computed:            true,
+			},
+			"cpu_halt_polling_state": schema.StringAttribute{
+				MarkdownDescription: "Current virtual CPU halt polling time in microseconds reported by the host (or empty if unavailable).",
 				Computed:            true,
 			},
 			"screen_blank_timeout": schema.Int64Attribute{
@@ -168,11 +197,13 @@ func (r *systemPowerResource) ImportState(ctx context.Context, req resource.Impo
 
 func (m *systemPowerModel) toAPI() osapi.SystemPower {
 	out := osapi.SystemPower{}
-	if !m.CPUScalingGovernor.IsNull() || !m.CPUEnergyPerformancePreference.IsNull() || !m.CPUFrequencyBoosting.IsNull() {
+	if !m.CPUScalingGovernor.IsNull() || !m.CPUEnergyPerformancePreference.IsNull() || !m.CPUFrequencyBoosting.IsNull() || !m.CPUMaxIdleState.IsNull() || !m.CPUHaltPolling.IsNull() {
 		out.Config.CPU = &osapi.SystemPowerConfigCPU{
 			ScalingGovernor:             m.CPUScalingGovernor.ValueString(),
 			EnergyPerformancePreference: m.CPUEnergyPerformancePreference.ValueString(),
 			FrequencyBoosting:           m.CPUFrequencyBoosting.ValueString(),
+			MaxIdleState:                m.CPUMaxIdleState.ValueString(),
+			HaltPolling:                 m.CPUHaltPolling.ValueString(),
 		}
 	}
 
@@ -198,10 +229,14 @@ func (r *systemPowerResource) readIntoModel(ctx context.Context, model *systemPo
 		model.CPUScalingGovernor = stringValueOrNull(res.Config.CPU.ScalingGovernor, model.CPUScalingGovernor.IsNull())
 		model.CPUEnergyPerformancePreference = stringValueOrNull(res.Config.CPU.EnergyPerformancePreference, model.CPUEnergyPerformancePreference.IsNull())
 		model.CPUFrequencyBoosting = stringValueOrNull(res.Config.CPU.FrequencyBoosting, model.CPUFrequencyBoosting.IsNull())
+		model.CPUMaxIdleState = stringValueOrNull(res.Config.CPU.MaxIdleState, model.CPUMaxIdleState.IsNull())
+		model.CPUHaltPolling = stringValueOrNull(res.Config.CPU.HaltPolling, model.CPUHaltPolling.IsNull())
 	} else {
 		model.CPUScalingGovernor = types.StringNull()
 		model.CPUEnergyPerformancePreference = types.StringNull()
 		model.CPUFrequencyBoosting = types.StringNull()
+		model.CPUMaxIdleState = types.StringNull()
+		model.CPUHaltPolling = types.StringNull()
 	}
 
 	if res.Config.Screen != nil {
@@ -214,4 +249,7 @@ func (r *systemPowerResource) readIntoModel(ctx context.Context, model *systemPo
 	model.CPUAvailableGovernors = stringSliceToList(ctx, res.State.CPU.ScalingAvailableGovernors, false, diags)
 	model.CPUAvailablePreferences = stringSliceToList(ctx, res.State.CPU.EnergyPerformanceAvailablePreferences, false, diags)
 	model.CPUFrequencyBoostingState = types.StringValue(res.State.CPU.FrequencyBoosting)
+	model.CPUMaxIdleStateState = types.StringValue(res.State.CPU.MaxIdleState)
+	model.CPUAvailableIdleStates = stringSliceToList(ctx, res.State.CPU.AvailableIdleStates, false, diags)
+	model.CPUHaltPollingState = types.StringValue(res.State.CPU.HaltPolling)
 }

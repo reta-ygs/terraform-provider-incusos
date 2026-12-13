@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -10,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	osapi "github.com/lxc/incus-os/incus-osd/api"
 
@@ -779,12 +781,50 @@ var (
 type serviceNVMEResource struct{ client *client.Client }
 
 type serviceNVMEModel struct {
-	ID      types.String             `tfsdk:"id"`
-	Enabled types.Bool               `tfsdk:"enabled"`
-	Targets []serviceNVMETargetModel `tfsdk:"targets"`
-	HostID  types.String             `tfsdk:"host_id"`
-	HostNQN types.String             `tfsdk:"host_nqn"`
+	ID         types.String             `tfsdk:"id"`
+	Enabled    types.Bool               `tfsdk:"enabled"`
+	IOPolicy   types.String             `tfsdk:"io_policy"`
+	Targets    []serviceNVMETargetModel `tfsdk:"targets"`
+	HostID     types.String             `tfsdk:"host_id"`
+	HostNQN    types.String             `tfsdk:"host_nqn"`
+	Subsystems types.List               `tfsdk:"subsystems"`
 }
+
+type serviceNVMESubsystemModel struct {
+	Name        types.String `tfsdk:"name"`
+	NQN         types.String `tfsdk:"nqn"`
+	IOPolicy    types.String `tfsdk:"io_policy"`
+	Controllers types.List   `tfsdk:"controllers"`
+}
+
+type serviceNVMEControllerModel struct {
+	Name       types.String `tfsdk:"name"`
+	Transport  types.String `tfsdk:"transport"`
+	Address    types.String `tfsdk:"address"`
+	State      types.String `tfsdk:"state"`
+	Namespaces types.List   `tfsdk:"namespaces"`
+}
+
+var (
+	serviceNVMEControllerObjectType = types.ObjectType{
+		AttrTypes: map[string]attr.Type{
+			"name":       types.StringType,
+			"transport":  types.StringType,
+			"address":    types.StringType,
+			"state":      types.StringType,
+			"namespaces": types.ListType{ElemType: types.StringType},
+		},
+	}
+
+	serviceNVMESubsystemObjectType = types.ObjectType{
+		AttrTypes: map[string]attr.Type{
+			"name":        types.StringType,
+			"nqn":         types.StringType,
+			"io_policy":   types.StringType,
+			"controllers": types.ListType{ElemType: serviceNVMEControllerObjectType},
+		},
+	}
+)
 
 type serviceNVMETargetModel struct {
 	Transport   types.String `tfsdk:"transport"`
@@ -813,6 +853,13 @@ func (r *serviceNVMEResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Computed: true,
 				Default:  booldefault.StaticBool(true),
 			},
+			"io_policy": schema.StringAttribute{
+				MarkdownDescription: "How I/O is spread across the paths of a subsystem with more than one (`numa`, `round-robin`, or `queue-depth`). Defaults to `queue-depth` when unset.",
+				Optional:            true,
+				Validators: []validator.String{
+					stringOneOfValidator{allowed: []string{"numa", "round-robin", "queue-depth"}},
+				},
+			},
 			"targets": schema.ListNestedAttribute{
 				Optional: true,
 				NestedObject: schema.NestedAttributeObject{
@@ -827,6 +874,29 @@ func (r *serviceNVMEResource) Schema(_ context.Context, _ resource.SchemaRequest
 			},
 			"host_id":  schema.StringAttribute{Computed: true},
 			"host_nqn": schema.StringAttribute{Computed: true},
+			"subsystems": schema.ListNestedAttribute{
+				MarkdownDescription: "Local NVMe subsystems and their multipath I/O policy and controllers reported by the host.",
+				Computed:            true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"name":      schema.StringAttribute{Computed: true},
+						"nqn":       schema.StringAttribute{Computed: true},
+						"io_policy": schema.StringAttribute{Computed: true},
+						"controllers": schema.ListNestedAttribute{
+							Computed: true,
+							NestedObject: schema.NestedAttributeObject{
+								Attributes: map[string]schema.Attribute{
+									"name":       schema.StringAttribute{Computed: true},
+									"transport":  schema.StringAttribute{Computed: true},
+									"address":    schema.StringAttribute{Computed: true},
+									"state":      schema.StringAttribute{Computed: true},
+									"namespaces": schema.ListAttribute{ElementType: types.StringType, Computed: true},
+								},
+							},
+						},
+					},
+				},
+			},
 		},
 	}
 }
@@ -905,8 +975,9 @@ func (m *serviceNVMEModel) toAPI() osapi.ServiceNVME {
 	}
 	return osapi.ServiceNVME{
 		Config: osapi.ServiceNVMEConfig{
-			Enabled: m.Enabled.ValueBool(),
-			Targets: targets,
+			Enabled:  m.Enabled.ValueBool(),
+			IOPolicy: m.IOPolicy.ValueString(),
+			Targets:  targets,
 		},
 	}
 }
@@ -919,8 +990,34 @@ func (r *serviceNVMEResource) readIntoModel(ctx context.Context, model *serviceN
 	}
 	model.ID = types.StringValue("service-nvme")
 	model.Enabled = types.BoolValue(res.Config.Enabled)
+	model.IOPolicy = stringValueOrNull(res.Config.IOPolicy, model.IOPolicy.IsNull())
 	model.HostID = types.StringValue(res.State.HostID)
 	model.HostNQN = types.StringValue(res.State.HostNQN)
+
+	subsystems := make([]serviceNVMESubsystemModel, 0, len(res.State.Subsystems))
+	for _, sub := range res.State.Subsystems {
+		controllers := make([]serviceNVMEControllerModel, 0, len(sub.Controllers))
+		for _, ctrl := range sub.Controllers {
+			controllers = append(controllers, serviceNVMEControllerModel{
+				Name:       types.StringValue(ctrl.Name),
+				Transport:  types.StringValue(ctrl.Transport),
+				Address:    types.StringValue(ctrl.Address),
+				State:      types.StringValue(ctrl.State),
+				Namespaces: stringSliceToList(ctx, ctrl.Namespaces, false, diags),
+			})
+		}
+		ctrlList, d := types.ListValueFrom(ctx, serviceNVMEControllerObjectType, controllers)
+		diags.Append(d...)
+		subsystems = append(subsystems, serviceNVMESubsystemModel{
+			Name:        types.StringValue(sub.Name),
+			NQN:         types.StringValue(sub.NQN),
+			IOPolicy:    types.StringValue(sub.IOPolicy),
+			Controllers: ctrlList,
+		})
+	}
+	subList, d := types.ListValueFrom(ctx, serviceNVMESubsystemObjectType, subsystems)
+	diags.Append(d...)
+	model.Subsystems = subList
 	if len(res.Config.Targets) == 0 {
 		if model.Targets != nil {
 			model.Targets = []serviceNVMETargetModel{}

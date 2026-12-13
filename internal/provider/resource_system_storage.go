@@ -13,17 +13,19 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	osapi "github.com/lxc/incus-os/incus-osd/api"
 
 	"github.com/reta-ygs/terraform-provider-incusos/internal/client"
 )
 
-// --- incusos_system_storage (host-level scrub/trim schedules) ---
+// --- incusos_system_storage (host-level scrub/trim schedules and device rules) ---
 
 var (
-	_ resource.Resource                = (*systemStorageResource)(nil)
-	_ resource.ResourceWithImportState = (*systemStorageResource)(nil)
+	_ resource.Resource                   = (*systemStorageResource)(nil)
+	_ resource.ResourceWithImportState    = (*systemStorageResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*systemStorageResource)(nil)
 )
 
 type systemStorageResource struct {
@@ -31,9 +33,26 @@ type systemStorageResource struct {
 }
 
 type systemStorageModel struct {
-	ID            types.String `tfsdk:"id"`
-	ScrubSchedule types.String `tfsdk:"scrub_schedule"`
-	TrimSchedule  types.String `tfsdk:"trim_schedule"`
+	ID            types.String                   `tfsdk:"id"`
+	ScrubSchedule types.String                   `tfsdk:"scrub_schedule"`
+	TrimSchedule  types.String                   `tfsdk:"trim_schedule"`
+	DeviceRules   []systemStorageDeviceRuleModel `tfsdk:"device_rules"`
+}
+
+type systemStorageDeviceRuleModel struct {
+	Match        systemStorageDeviceRuleMatchModel `tfsdk:"match"`
+	Scheduler    types.String                      `tfsdk:"scheduler"`
+	WriteCache   types.String                      `tfsdk:"write_cache"`
+	NrRequests   types.Int64                       `tfsdk:"nr_requests"`
+	MaxSectorsKB types.Int64                       `tfsdk:"max_sectors_kb"`
+	QueueDepth   types.Int64                       `tfsdk:"queue_depth"`
+}
+
+type systemStorageDeviceRuleMatchModel struct {
+	Transport types.String `tfsdk:"transport"`
+	Vendor    types.String `tfsdk:"vendor"`
+	Model     types.String `tfsdk:"model"`
+	WWNPrefix types.String `tfsdk:"wwn_prefix"`
 }
 
 func NewSystemStorageResource() resource.Resource {
@@ -46,7 +65,7 @@ func (r *systemStorageResource) Metadata(_ context.Context, req resource.Metadat
 
 func (r *systemStorageResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages IncusOS host storage maintenance schedules (`scrub_schedule`, `trim_schedule`) at `/1.0/system/storage`. To manage individual ZFS pools or volumes, use `incusos_system_storage_pool` and `incusos_system_storage_volume`.",
+		MarkdownDescription: "Manages IncusOS host storage configuration (`scrub_schedule`, `trim_schedule`, and `device_rules`) at `/1.0/system/storage`. To manage individual ZFS pools or volumes, use `incusos_system_storage_pool` and `incusos_system_storage_volume`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true,
@@ -62,7 +81,126 @@ func (r *systemStorageResource) Schema(_ context.Context, _ resource.SchemaReque
 				MarkdownDescription: "Cron expression for scheduled ZFS pool trims.",
 				Optional:            true,
 			},
+			"device_rules": schema.ListNestedAttribute{
+				MarkdownDescription: "Ordered list of device rules overriding request queue settings of matching drives.",
+				Optional:            true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"match": schema.SingleNestedAttribute{
+							MarkdownDescription: "Criteria selecting drives this rule applies to; all set fields must match, and at least one field must be set.",
+							Required:            true,
+							Attributes: map[string]schema.Attribute{
+								"transport": schema.StringAttribute{
+									MarkdownDescription: "Drive transport (`fc`, `iscsi`, `nvme`, `nvme-fc`, `nvme-rdma`, `nvme-tcp`, `sas`, `sata`, `scsi`, `usb`, or `virtio`).",
+									Optional:            true,
+									Validators: []validator.String{
+										stringOneOfValidator{allowed: []string{"fc", "iscsi", "nvme", "nvme-fc", "nvme-rdma", "nvme-tcp", "sas", "sata", "scsi", "usb", "virtio"}},
+									},
+								},
+								"vendor": schema.StringAttribute{
+									MarkdownDescription: "Shell pattern matched against the drive vendor.",
+									Optional:            true,
+									Validators: []validator.String{
+										stringPathPatternValidator{},
+									},
+								},
+								"model": schema.StringAttribute{
+									MarkdownDescription: "Shell pattern matched against the drive model.",
+									Optional:            true,
+									Validators: []validator.String{
+										stringPathPatternValidator{},
+									},
+								},
+								"wwn_prefix": schema.StringAttribute{
+									MarkdownDescription: "Prefix of the WWN of the drive.",
+									Optional:            true,
+								},
+							},
+						},
+						"scheduler": schema.StringAttribute{
+							MarkdownDescription: "I/O scheduler (`none`, `mq-deadline`, `kyber`, or `bfq`).",
+							Optional:            true,
+							Validators: []validator.String{
+								stringOneOfValidator{allowed: []string{"none", "mq-deadline", "kyber", "bfq"}},
+							},
+						},
+						"write_cache": schema.StringAttribute{
+							MarkdownDescription: "Write cache mode (`write back` or `write through`).",
+							Optional:            true,
+							Validators: []validator.String{
+								stringOneOfValidator{allowed: []string{"write back", "write through"}},
+							},
+						},
+						"nr_requests": schema.Int64Attribute{
+							MarkdownDescription: "Kernel `queue/nr_requests` value.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64AtLeastValidator{min: 0},
+							},
+						},
+						"max_sectors_kb": schema.Int64Attribute{
+							MarkdownDescription: "Kernel `queue/max_sectors_kb` value.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64AtLeastValidator{min: 0},
+							},
+						},
+						"queue_depth": schema.Int64Attribute{
+							MarkdownDescription: "Kernel `device/queue_depth` value.",
+							Optional:            true,
+							Validators: []validator.Int64{
+								int64AtLeastValidator{min: 0},
+							},
+						},
+					},
+				},
+			},
 		},
+	}
+}
+
+func (r *systemStorageResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var rules types.List
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("device_rules"), &rules)...)
+	if resp.Diagnostics.HasError() || rules.IsNull() || rules.IsUnknown() {
+		return
+	}
+
+	for i, elem := range rules.Elements() {
+		ruleObj, ok := elem.(types.Object)
+		if !ok || ruleObj.IsNull() || ruleObj.IsUnknown() {
+			continue
+		}
+
+		matchObj, ok := ruleObj.Attributes()["match"].(types.Object)
+		if !ok || matchObj.IsNull() || matchObj.IsUnknown() {
+			continue
+		}
+
+		matchAttrs := matchObj.Attributes()
+		hasUnknown := false
+		hasNonEmpty := false
+		for _, field := range []string{"transport", "vendor", "model", "wwn_prefix"} {
+			s, ok := matchAttrs[field].(types.String)
+			if !ok {
+				continue
+			}
+			if s.IsUnknown() {
+				hasUnknown = true
+				break
+			}
+			if !s.IsNull() && s.ValueString() != "" {
+				hasNonEmpty = true
+			}
+		}
+
+		if !hasUnknown && !hasNonEmpty {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("device_rules").AtListIndex(i).AtName("match"),
+				"Empty Device Rule Match",
+				fmt.Sprintf("Device rule %d must set at least one match field (transport, vendor, model, or wwn_prefix).", i),
+			)
+		}
 	}
 }
 
@@ -136,13 +274,73 @@ func (r *systemStorageResource) ImportState(ctx context.Context, req resource.Im
 }
 
 func (r *systemStorageResource) applySchedules(ctx context.Context, plan *systemStorageModel) error {
-	// Serialize read-modify-write so concurrent pool updates do not clobber schedules.
+	// Serialize read-modify-write so concurrent pool updates do not clobber schedules or device rules.
 	return r.client.MutateSystemStorage(ctx, func(current *osapi.SystemStorage) error {
 		current.Config.ScrubSchedule = plan.ScrubSchedule.ValueString()
 		current.Config.TrimSchedule = plan.TrimSchedule.ValueString()
+		current.Config.DeviceRules = deviceRulesToAPI(plan.DeviceRules)
 
 		return nil
 	})
+}
+
+func deviceRulesToAPI(in []systemStorageDeviceRuleModel) []osapi.SystemStorageDeviceRule {
+	if len(in) == 0 {
+		return nil
+	}
+
+	out := make([]osapi.SystemStorageDeviceRule, 0, len(in))
+	for _, r := range in {
+		out = append(out, osapi.SystemStorageDeviceRule{
+			Match: osapi.SystemStorageDeviceRuleMatch{
+				Transport: r.Match.Transport.ValueString(),
+				Vendor:    r.Match.Vendor.ValueString(),
+				Model:     r.Match.Model.ValueString(),
+				WWNPrefix: r.Match.WWNPrefix.ValueString(),
+			},
+			Scheduler:    r.Scheduler.ValueString(),
+			WriteCache:   r.WriteCache.ValueString(),
+			NrRequests:   int(r.NrRequests.ValueInt64()),
+			MaxSectorsKB: int(r.MaxSectorsKB.ValueInt64()),
+			QueueDepth:   int(r.QueueDepth.ValueInt64()),
+		})
+	}
+
+	return out
+}
+
+func deviceRulesFromAPI(in []osapi.SystemStorageDeviceRule, prev []systemStorageDeviceRuleModel) []systemStorageDeviceRuleModel {
+	if len(in) == 0 {
+		if prev != nil {
+			return []systemStorageDeviceRuleModel{}
+		}
+
+		return nil
+	}
+
+	out := make([]systemStorageDeviceRuleModel, 0, len(in))
+	for i, r := range in {
+		var p *systemStorageDeviceRuleModel
+		if i < len(prev) {
+			p = &prev[i]
+		}
+
+		out = append(out, systemStorageDeviceRuleModel{
+			Match: systemStorageDeviceRuleMatchModel{
+				Transport: stringValueOrNull(r.Match.Transport, p == nil || p.Match.Transport.IsNull()),
+				Vendor:    stringValueOrNull(r.Match.Vendor, p == nil || p.Match.Vendor.IsNull()),
+				Model:     stringValueOrNull(r.Match.Model, p == nil || p.Match.Model.IsNull()),
+				WWNPrefix: stringValueOrNull(r.Match.WWNPrefix, p == nil || p.Match.WWNPrefix.IsNull()),
+			},
+			Scheduler:    stringValueOrNull(r.Scheduler, p == nil || p.Scheduler.IsNull()),
+			WriteCache:   stringValueOrNull(r.WriteCache, p == nil || p.WriteCache.IsNull()),
+			NrRequests:   intValueOrNull(r.NrRequests, p == nil || p.NrRequests.IsNull()),
+			MaxSectorsKB: intValueOrNull(r.MaxSectorsKB, p == nil || p.MaxSectorsKB.IsNull()),
+			QueueDepth:   intValueOrNull(r.QueueDepth, p == nil || p.QueueDepth.IsNull()),
+		})
+	}
+
+	return out
 }
 
 func (r *systemStorageResource) readIntoModel(ctx context.Context, model *systemStorageModel, diags *diag.Diagnostics) {
@@ -156,6 +354,7 @@ func (r *systemStorageResource) readIntoModel(ctx context.Context, model *system
 	model.ID = types.StringValue("system-storage")
 	model.ScrubSchedule = stringValueOrNull(res.Config.ScrubSchedule, model.ScrubSchedule.IsNull())
 	model.TrimSchedule = stringValueOrNull(res.Config.TrimSchedule, model.TrimSchedule.IsNull())
+	model.DeviceRules = deviceRulesFromAPI(res.Config.DeviceRules, model.DeviceRules)
 }
 
 // --- incusos_system_storage_pool ---

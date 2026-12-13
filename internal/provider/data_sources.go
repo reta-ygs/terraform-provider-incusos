@@ -85,29 +85,62 @@ var _ datasource.DataSource = (*systemStorageDataSource)(nil)
 type systemStorageDataSource struct{ client *client.Client }
 
 type systemStorageDataSourceModel struct {
-	ID                      types.String                  `tfsdk:"id"`
-	ScrubSchedule           types.String                  `tfsdk:"scrub_schedule"`
-	TrimSchedule            types.String                  `tfsdk:"trim_schedule"`
-	RootPartitionSizeBytes  types.Int64                   `tfsdk:"root_partition_size_in_bytes"`
-	RootPartitionAvailBytes types.Int64                   `tfsdk:"root_partition_available_in_bytes"`
-	Drives                  []systemStorageDriveDataModel `tfsdk:"drives"`
-	PoolNames               types.List                    `tfsdk:"pool_names"`
+	ID                      types.String                   `tfsdk:"id"`
+	ScrubSchedule           types.String                   `tfsdk:"scrub_schedule"`
+	TrimSchedule            types.String                   `tfsdk:"trim_schedule"`
+	DeviceRules             []systemStorageDeviceRuleModel `tfsdk:"device_rules"`
+	RootPartitionSizeBytes  types.Int64                    `tfsdk:"root_partition_size_in_bytes"`
+	RootPartitionAvailBytes types.Int64                    `tfsdk:"root_partition_available_in_bytes"`
+	Drives                  []systemStorageDriveDataModel  `tfsdk:"drives"`
+	PoolNames               types.List                     `tfsdk:"pool_names"`
 }
 
 type systemStorageDriveDataModel struct {
-	ID              types.String `tfsdk:"id"`
-	ModelFamily     types.String `tfsdk:"model_family"`
-	ModelName       types.String `tfsdk:"model_name"`
-	SerialNumber    types.String `tfsdk:"serial_number"`
-	Bus             types.String `tfsdk:"bus"`
-	CapacityInBytes types.Int64  `tfsdk:"capacity_in_bytes"`
-	Boot            types.Bool   `tfsdk:"boot"`
-	Multipath       types.Bool   `tfsdk:"multipath"`
-	Removable       types.Bool   `tfsdk:"removable"`
-	Remote          types.Bool   `tfsdk:"remote"`
-	WWN             types.String `tfsdk:"wwn"`
-	MemberPool      types.String `tfsdk:"member_pool"`
-	Encrypted       types.Bool   `tfsdk:"encrypted"`
+	ID              types.String                      `tfsdk:"id"`
+	ModelFamily     types.String                      `tfsdk:"model_family"`
+	ModelName       types.String                      `tfsdk:"model_name"`
+	SerialNumber    types.String                      `tfsdk:"serial_number"`
+	Bus             types.String                      `tfsdk:"bus"`
+	CapacityInBytes types.Int64                       `tfsdk:"capacity_in_bytes"`
+	Boot            types.Bool                        `tfsdk:"boot"`
+	Multipath       types.Bool                        `tfsdk:"multipath"`
+	Removable       types.Bool                        `tfsdk:"removable"`
+	Remote          types.Bool                        `tfsdk:"remote"`
+	Transport       types.String                      `tfsdk:"transport"`
+	Queue           *systemStorageDriveQueueDataModel `tfsdk:"queue"`
+	WWN             types.String                      `tfsdk:"wwn"`
+	SMART           *systemStorageDriveSMARTDataModel `tfsdk:"smart"`
+	MemberPool      types.String                      `tfsdk:"member_pool"`
+	Encrypted       types.Bool                        `tfsdk:"encrypted"`
+}
+
+type systemStorageDriveQueueDataModel struct {
+	Scheduler    types.String `tfsdk:"scheduler"`
+	WriteCache   types.String `tfsdk:"write_cache"`
+	FUA          types.Bool   `tfsdk:"fua"`
+	Rotational   types.Bool   `tfsdk:"rotational"`
+	RqAffinity   types.Int64  `tfsdk:"rq_affinity"`
+	NrRequests   types.Int64  `tfsdk:"nr_requests"`
+	MaxSectorsKB types.Int64  `tfsdk:"max_sectors_kb"`
+	QueueDepth   types.Int64  `tfsdk:"queue_depth"`
+}
+
+type systemStorageDriveSMARTDataModel struct {
+	Enabled            types.Bool   `tfsdk:"enabled"`
+	Passed             types.Bool   `tfsdk:"passed"`
+	Error              types.String `tfsdk:"error"`
+	PowerOnHours       types.Int64  `tfsdk:"power_on_hours"`
+	TemperatureCelsius types.Int64  `tfsdk:"temperature_celsius"`
+	DataUnitsRead      types.Int64  `tfsdk:"data_units_read"`
+	DataUnitsWritten   types.Int64  `tfsdk:"data_units_written"`
+	AvailableSpare     types.Int64  `tfsdk:"available_spare"`
+	PercentageUsed     types.Int64  `tfsdk:"percentage_used"`
+	RawReadErrorRate   types.Int64  `tfsdk:"raw_read_error_rate"`
+	SeekErrorRate      types.Int64  `tfsdk:"seek_error_rate"`
+	ReallocatedSectors types.Int64  `tfsdk:"reallocated_sectors"`
+	MediaErrors        types.Int64  `tfsdk:"media_errors"`
+	CRCErrors          types.Int64  `tfsdk:"crc_errors"`
+	UnsafeShutdowns    types.Int64  `tfsdk:"unsafe_shutdowns"`
 }
 
 func NewSystemStorageDataSource() datasource.DataSource { return &systemStorageDataSource{} }
@@ -120,9 +153,30 @@ func (d *systemStorageDataSource) Schema(_ context.Context, _ datasource.SchemaR
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Reads IncusOS physical drives, root partition usage, and ZFS storage pools from `GET /1.0/system/storage`.",
 		Attributes: map[string]schema.Attribute{
-			"id":                                schema.StringAttribute{Computed: true},
-			"scrub_schedule":                    schema.StringAttribute{Computed: true},
-			"trim_schedule":                     schema.StringAttribute{Computed: true},
+			"id":             schema.StringAttribute{Computed: true},
+			"scrub_schedule": schema.StringAttribute{Computed: true},
+			"trim_schedule":  schema.StringAttribute{Computed: true},
+			"device_rules": schema.ListNestedAttribute{
+				Computed: true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"match": schema.SingleNestedAttribute{
+							Computed: true,
+							Attributes: map[string]schema.Attribute{
+								"transport":  schema.StringAttribute{Computed: true},
+								"vendor":     schema.StringAttribute{Computed: true},
+								"model":      schema.StringAttribute{Computed: true},
+								"wwn_prefix": schema.StringAttribute{Computed: true},
+							},
+						},
+						"scheduler":      schema.StringAttribute{Computed: true},
+						"write_cache":    schema.StringAttribute{Computed: true},
+						"nr_requests":    schema.Int64Attribute{Computed: true},
+						"max_sectors_kb": schema.Int64Attribute{Computed: true},
+						"queue_depth":    schema.Int64Attribute{Computed: true},
+					},
+				},
+			},
 			"root_partition_size_in_bytes":      schema.Int64Attribute{Computed: true},
 			"root_partition_available_in_bytes": schema.Int64Attribute{Computed: true},
 			"pool_names":                        schema.ListAttribute{ElementType: types.StringType, Computed: true},
@@ -140,9 +194,45 @@ func (d *systemStorageDataSource) Schema(_ context.Context, _ datasource.SchemaR
 						"multipath":         schema.BoolAttribute{Computed: true},
 						"removable":         schema.BoolAttribute{Computed: true},
 						"remote":            schema.BoolAttribute{Computed: true},
-						"wwn":               schema.StringAttribute{Computed: true},
-						"member_pool":       schema.StringAttribute{Computed: true},
-						"encrypted":         schema.BoolAttribute{Computed: true},
+						"transport":         schema.StringAttribute{Computed: true},
+						"queue": schema.SingleNestedAttribute{
+							MarkdownDescription: "Request queue settings reported for the drive.",
+							Computed:            true,
+							Attributes: map[string]schema.Attribute{
+								"scheduler":      schema.StringAttribute{Computed: true},
+								"write_cache":    schema.StringAttribute{Computed: true},
+								"fua":            schema.BoolAttribute{Computed: true},
+								"rotational":     schema.BoolAttribute{Computed: true},
+								"rq_affinity":    schema.Int64Attribute{Computed: true},
+								"nr_requests":    schema.Int64Attribute{Computed: true},
+								"max_sectors_kb": schema.Int64Attribute{Computed: true},
+								"queue_depth":    schema.Int64Attribute{Computed: true},
+							},
+						},
+						"wwn": schema.StringAttribute{Computed: true},
+						"smart": schema.SingleNestedAttribute{
+							MarkdownDescription: "SMART health information reported for the drive.",
+							Computed:            true,
+							Attributes: map[string]schema.Attribute{
+								"enabled":             schema.BoolAttribute{Computed: true},
+								"passed":              schema.BoolAttribute{Computed: true},
+								"error":               schema.StringAttribute{Computed: true},
+								"power_on_hours":      schema.Int64Attribute{Computed: true},
+								"temperature_celsius": schema.Int64Attribute{Computed: true},
+								"data_units_read":     schema.Int64Attribute{Computed: true},
+								"data_units_written":  schema.Int64Attribute{Computed: true},
+								"available_spare":     schema.Int64Attribute{Computed: true},
+								"percentage_used":     schema.Int64Attribute{Computed: true},
+								"raw_read_error_rate": schema.Int64Attribute{Computed: true},
+								"seek_error_rate":     schema.Int64Attribute{Computed: true},
+								"reallocated_sectors": schema.Int64Attribute{Computed: true},
+								"media_errors":        schema.Int64Attribute{Computed: true},
+								"crc_errors":          schema.Int64Attribute{Computed: true},
+								"unsafe_shutdowns":    schema.Int64Attribute{Computed: true},
+							},
+						},
+						"member_pool": schema.StringAttribute{Computed: true},
+						"encrypted":   schema.BoolAttribute{Computed: true},
 					},
 				},
 			},
@@ -163,6 +253,41 @@ func (d *systemStorageDataSource) Read(ctx context.Context, _ datasource.ReadReq
 
 	drives := make([]systemStorageDriveDataModel, 0, len(res.State.Drives))
 	for _, dr := range res.State.Drives {
+		var queue *systemStorageDriveQueueDataModel
+		if dr.Queue != nil {
+			queue = &systemStorageDriveQueueDataModel{
+				Scheduler:    types.StringValue(dr.Queue.Scheduler),
+				WriteCache:   types.StringValue(dr.Queue.WriteCache),
+				FUA:          types.BoolValue(dr.Queue.FUA),
+				Rotational:   types.BoolValue(dr.Queue.Rotational),
+				RqAffinity:   types.Int64Value(int64(dr.Queue.RqAffinity)),
+				NrRequests:   types.Int64Value(int64(dr.Queue.NrRequests)),
+				MaxSectorsKB: types.Int64Value(int64(dr.Queue.MaxSectorsKB)),
+				QueueDepth:   types.Int64Value(int64(dr.Queue.QueueDepth)),
+			}
+		}
+
+		var smart *systemStorageDriveSMARTDataModel
+		if dr.SMART != nil {
+			smart = &systemStorageDriveSMARTDataModel{
+				Enabled:            types.BoolValue(dr.SMART.Enabled),
+				Passed:             types.BoolValue(dr.SMART.Passed),
+				Error:              types.StringValue(dr.SMART.Error),
+				PowerOnHours:       types.Int64Value(int64(dr.SMART.PowerOnHours)),
+				TemperatureCelsius: types.Int64Value(int64(dr.SMART.TemperatureCelsius)),
+				DataUnitsRead:      types.Int64Value(int64(dr.SMART.DataUnitsRead)),
+				DataUnitsWritten:   types.Int64Value(int64(dr.SMART.DataUnitsWritten)),
+				AvailableSpare:     types.Int64Value(int64(dr.SMART.AvailableSpare)),
+				PercentageUsed:     types.Int64Value(int64(dr.SMART.PercentageUsed)),
+				RawReadErrorRate:   types.Int64Value(int64(dr.SMART.RawReadErrorRate)),
+				SeekErrorRate:      types.Int64Value(int64(dr.SMART.SeekErrorRate)),
+				ReallocatedSectors: types.Int64Value(int64(dr.SMART.ReallocatedSectors)),
+				MediaErrors:        types.Int64Value(int64(dr.SMART.MediaErrors)),
+				CRCErrors:          types.Int64Value(int64(dr.SMART.CRCErrors)),
+				UnsafeShutdowns:    types.Int64Value(int64(dr.SMART.UnsafeShutdowns)),
+			}
+		}
+
 		drives = append(drives, systemStorageDriveDataModel{
 			ID:              types.StringValue(dr.ID),
 			ModelFamily:     types.StringValue(dr.ModelFamily),
@@ -174,9 +299,29 @@ func (d *systemStorageDataSource) Read(ctx context.Context, _ datasource.ReadReq
 			Multipath:       types.BoolValue(dr.Multipath),
 			Removable:       types.BoolValue(dr.Removable),
 			Remote:          types.BoolValue(dr.Remote),
+			Transport:       types.StringValue(dr.Transport),
+			Queue:           queue,
 			WWN:             types.StringValue(dr.WWN),
+			SMART:           smart,
 			MemberPool:      types.StringValue(dr.MemberPool),
 			Encrypted:       types.BoolValue(dr.Encrypted),
+		})
+	}
+
+	deviceRules := make([]systemStorageDeviceRuleModel, 0, len(res.Config.DeviceRules))
+	for _, r := range res.Config.DeviceRules {
+		deviceRules = append(deviceRules, systemStorageDeviceRuleModel{
+			Match: systemStorageDeviceRuleMatchModel{
+				Transport: types.StringValue(r.Match.Transport),
+				Vendor:    types.StringValue(r.Match.Vendor),
+				Model:     types.StringValue(r.Match.Model),
+				WWNPrefix: types.StringValue(r.Match.WWNPrefix),
+			},
+			Scheduler:    types.StringValue(r.Scheduler),
+			WriteCache:   types.StringValue(r.WriteCache),
+			NrRequests:   types.Int64Value(int64(r.NrRequests)),
+			MaxSectorsKB: types.Int64Value(int64(r.MaxSectorsKB)),
+			QueueDepth:   types.Int64Value(int64(r.QueueDepth)),
 		})
 	}
 
@@ -189,6 +334,7 @@ func (d *systemStorageDataSource) Read(ctx context.Context, _ datasource.ReadReq
 		ID:                      types.StringValue("system-storage"),
 		ScrubSchedule:           types.StringValue(res.Config.ScrubSchedule),
 		TrimSchedule:            types.StringValue(res.Config.TrimSchedule),
+		DeviceRules:             deviceRules,
 		RootPartitionSizeBytes:  types.Int64Value(int64(res.State.RootPartition.SizeInBytes)),
 		RootPartitionAvailBytes: types.Int64Value(int64(res.State.RootPartition.AvailableInBytes)),
 		Drives:                  drives,

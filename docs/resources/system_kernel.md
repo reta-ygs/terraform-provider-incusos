@@ -29,6 +29,8 @@ Manages IncusOS kernel-level configuration (`/1.0/system/kernel`), including sys
 
 - `clock_source` (String) Current kernel timekeeping clock source.
 - `id` (String) The ID of this resource.
+- `memory_numa_balancing` (String) Current automatic NUMA balancing state reported by the host (`enabled`, `disabled`, or empty if unavailable).
+- `memory_transparent_hugepages` (String) Current transparent hugepages mode reported by the host (`always`, `madvise`, `never`, or empty if unavailable).
 
 <a id="nestedatt--console"></a>
 ### Nested Schema for `console`
@@ -48,6 +50,7 @@ Optional:
 Optional:
 
 - `disable_thermal_protection` (Boolean)
+- `interrupt_balancing` (Boolean) When `true`, starts the `irqbalance` daemon to spread device interrupts across CPUs based on load.
 
 
 <a id="nestedatt--memory"></a>
@@ -55,7 +58,9 @@ Optional:
 
 Optional:
 
+- `numa_balancing` (String) Automatic NUMA balancing mode (`enabled` or `disabled`). Uses the kernel default when unset.
 - `persistent_hugepages` (Number)
+- `transparent_hugepages` (String) Transparent hugepages mode (`always`, `madvise`, or `never`). Defaults to `madvise` when unset.
 - `zram_swap_size` (String)
 
 

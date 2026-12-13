@@ -3,7 +3,9 @@ package provider
 import (
 	"context"
 	"fmt"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -210,6 +212,117 @@ func (v stringOneOfValidator) ValidateString(_ context.Context, req validator.St
 			req.Path,
 			"Invalid Attribute Value",
 			fmt.Sprintf("Attribute %s must be one of [%s], got: %q", req.Path, strings.Join(v.allowed, ", "), val),
+		)
+	}
+}
+
+type int64AtLeastValidator struct {
+	min int64
+}
+
+func (v int64AtLeastValidator) Description(_ context.Context) string {
+	return fmt.Sprintf("value must be at least %d", v.min)
+}
+
+func (v int64AtLeastValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v int64AtLeastValidator) ValidateInt64(_ context.Context, req validator.Int64Request, resp *validator.Int64Response) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	val := req.ConfigValue.ValueInt64()
+	if val < v.min {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Attribute Value",
+			fmt.Sprintf("Attribute %s must be at least %d, got: %d", req.Path, v.min, val),
+		)
+	}
+}
+
+type stringUintBetweenValidator struct {
+	min uint64
+	max uint64
+}
+
+func (v stringUintBetweenValidator) Description(_ context.Context) string {
+	return fmt.Sprintf("value must be an integer between %d and %d", v.min, v.max)
+}
+
+func (v stringUintBetweenValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v stringUintBetweenValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	raw := req.ConfigValue.ValueString()
+	val, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || val < v.min || val > v.max {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Attribute Value",
+			fmt.Sprintf("Attribute %s must be an integer between %d and %d, got: %q", req.Path, v.min, v.max, raw),
+		)
+	}
+}
+
+type stringCoalesceValidator struct{}
+
+func (v stringCoalesceValidator) Description(_ context.Context) string {
+	return `value must be a non-negative integer (microseconds) or "adaptive"`
+}
+
+func (v stringCoalesceValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v stringCoalesceValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	raw := req.ConfigValue.ValueString()
+	if raw == "adaptive" {
+		return
+	}
+
+	delay, err := strconv.Atoi(raw)
+	if err != nil || delay < 0 {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Attribute Value",
+			fmt.Sprintf(`Attribute %s must be a non-negative number of microseconds or "adaptive", got: %q`, req.Path, raw),
+		)
+	}
+}
+
+type stringPathPatternValidator struct{}
+
+func (v stringPathPatternValidator) Description(_ context.Context) string {
+	return "value must be a valid shell-style path pattern"
+}
+
+func (v stringPathPatternValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v stringPathPatternValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	raw := req.ConfigValue.ValueString()
+	if _, err := path.Match(raw, ""); err != nil {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Pattern",
+			fmt.Sprintf("Attribute %s has an invalid shell pattern %q: %s", req.Path, raw, err),
 		)
 	}
 }
