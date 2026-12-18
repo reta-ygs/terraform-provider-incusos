@@ -8,7 +8,7 @@ require (
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
 	github.com/lxc/incus-os/incus-osd v0.0.0-20261216140304-73917cb683ad
 	github.com/lxc/incus/v7 v7.7.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/term v0.49.0
 )
 
