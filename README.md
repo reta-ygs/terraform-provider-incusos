@@ -90,6 +90,7 @@ provider "incusos" {
 | `incusos_system_security` | `GET /1.0/system/security` — Secure Boot / TPM / 暗号化ボリューム状態 |
 | `incusos_system_network` | `GET /1.0/system/network` — ネットワークインターフェース実行時状態 |
 | `incusos_system_resources` | `GET /1.0/system/resources` — ハードウェアリソース情報（JSON） |
+| `incusos_application` | `GET /1.0/applications/{name}` — 個別アプリケーションの状態・設定（Incus の logging / lxcfs / Ceph・OVN サービス状態を含む） |
 | `incusos_applications` | `GET /1.0/applications` — インストール済みアプリケーション一覧 |
 | `incusos_services` | `GET /1.0/services` — 利用可能サービス一覧 |
 

@@ -351,3 +351,27 @@ func (v stringWWNPrefixValidator) ValidateString(_ context.Context, req validato
 		)
 	}
 }
+
+type stringNonEmptyValidator struct{}
+
+func (v stringNonEmptyValidator) Description(_ context.Context) string {
+	return "value must not be empty or whitespace"
+}
+
+func (v stringNonEmptyValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v stringNonEmptyValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	if strings.TrimSpace(req.ConfigValue.ValueString()) == "" {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Attribute Value",
+			fmt.Sprintf("Attribute %s must not be empty or whitespace", req.Path),
+		)
+	}
+}

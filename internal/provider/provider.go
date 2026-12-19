@@ -508,6 +508,7 @@ func (p *IncusOSProvider) DataSources(_ context.Context) []func() datasource.Dat
 		NewSystemSecurityDataSource,
 		NewSystemNetworkDataSource,
 		NewSystemResourcesDataSource,
+		NewApplicationDataSource,
 		NewApplicationsDataSource,
 		NewServicesDataSource,
 	}
