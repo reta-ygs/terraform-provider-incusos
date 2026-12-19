@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
@@ -2350,6 +2351,276 @@ resource "incusos_system_storage" "this" {
 					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.0.scheduler"),
 					resource.TestCheckNoResourceAttr("incusos_system_storage.this", "device_rules.0.write_cache"),
 				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationDataSourceNonIncus(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	restoredAt := time.Date(2026, 12, 18, 12, 30, 0, 0, time.UTC)
+
+	gpuRaw, err := json.Marshal(osapi.Application{
+		Config: osapi.ApplicationConfig{
+			PinCurrentVersions: true,
+		},
+		State: osapi.ApplicationState{
+			IsPrimary:         false,
+			Initialized:       true,
+			FriendlyVersion:   "570.124.04",
+			Version:           "202612180000",
+			AvailableVersions: []string{"202612100000", "202612180000"},
+			LastRestored:      &restoredAt,
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal gpu-support: %v", err)
+	}
+
+	debugRaw, err := json.Marshal(osapi.Application{
+		State: osapi.ApplicationState{
+			IsPrimary:       false,
+			Initialized:     true,
+			FriendlyVersion: "1.0.0",
+			Version:         "202612180000",
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal debug: %v", err)
+	}
+
+	mock.mu.Lock()
+	mock.applications["gpu-support"] = gpuRaw
+	mock.applications["debug"] = debugRaw
+	mock.mu.Unlock()
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_application" "gpu" {
+  name = "gpu-support"
+}
+
+data "incusos_application" "debug" {
+  name = "debug"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "id", "gpu-support"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "name", "gpu-support"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "is_primary", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "initialized", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "friendly_version", "570.124.04"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "version", "202612180000"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "available_versions.#", "2"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "available_versions.0", "202612100000"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "available_versions.1", "202612180000"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "last_restored", "2026-12-18T12:30:00Z"),
+					resource.TestCheckResourceAttr("data.incusos_application.gpu", "pin_current_versions", "true"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.gpu", "incus"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.gpu", "incus.logging.debug"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.gpu", "incus.services.ovn.deployed"),
+
+					resource.TestCheckResourceAttr("data.incusos_application.debug", "id", "debug"),
+					resource.TestCheckResourceAttr("data.incusos_application.debug", "name", "debug"),
+					resource.TestCheckResourceAttr("data.incusos_application.debug", "available_versions.#", "0"),
+					resource.TestCheckResourceAttr("data.incusos_application.debug", "pin_current_versions", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.debug", "last_restored"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.debug", "incus"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationDataSourceIncusDeployed(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	incusRaw, err := json.Marshal(osapi.ApplicationIncus{
+		Config: osapi.ApplicationIncusConfig{
+			ApplicationConfig: osapi.ApplicationConfig{
+				PinCurrentVersions: true,
+			},
+			Logging: osapi.ApplicationIncusConfigLogging{
+				Debug:   true,
+				Verbose: true,
+			},
+			LXCFS: osapi.ApplicationIncusConfigLXCFS{
+				CPUShares:   true,
+				LoadAverage: true,
+			},
+		},
+		State: osapi.ApplicationIncusState{
+			ApplicationState: osapi.ApplicationState{
+				IsPrimary:         true,
+				Initialized:       true,
+				FriendlyVersion:   "7.8.0 [202612190000]",
+				Version:           "202612190000",
+				AvailableVersions: []string{"202612010000", "202612190000"},
+			},
+			Services: osapi.ApplicationIncusStateServices{
+				Ceph: osapi.ApplicationIncusStateServicesCeph{
+					Deployed: true,
+					Version:  "19.2.1",
+					FSID:     "11111111-2222-3333-4444-555555555555",
+					OSDs: []osapi.ApplicationIncusStateServicesCephOSD{
+						{Host: "node-01", Device: "/dev/disk/by-id/nvme-osd-0"},
+						{Host: "node-02", Device: "/dev/disk/by-id/nvme-osd-1"},
+					},
+				},
+				OVN: osapi.ApplicationIncusStateServicesOVN{
+					Deployed: true,
+					Version:  "25.03.0",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal incus: %v", err)
+	}
+
+	incusLTSRaw, err := json.Marshal(osapi.ApplicationIncus{
+		Config: osapi.ApplicationIncusConfig{
+			Logging: osapi.ApplicationIncusConfigLogging{
+				Verbose: true,
+			},
+		},
+		State: osapi.ApplicationIncusState{
+			ApplicationState: osapi.ApplicationState{
+				IsPrimary:         true,
+				Initialized:       true,
+				FriendlyVersion:   "7.0.5 [202612190000]",
+				Version:           "202612190000",
+				AvailableVersions: []string{"202612190000"},
+			},
+			Services: osapi.ApplicationIncusStateServices{
+				OVN: osapi.ApplicationIncusStateServicesOVN{
+					Deployed: true,
+					Version:  "25.03.0",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal incus-lts-7.0: %v", err)
+	}
+
+	mock.mu.Lock()
+	mock.applications["incus"] = incusRaw
+	mock.applications["incus-lts-7.0"] = incusLTSRaw
+	mock.mu.Unlock()
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_application" "incus" {
+  name = "incus"
+}
+
+data "incusos_application" "incus_lts" {
+  name = "incus-lts-7.0"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "id", "incus"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "name", "incus"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "is_primary", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "initialized", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "friendly_version", "7.8.0 [202612190000]"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "version", "202612190000"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "available_versions.#", "2"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "pin_current_versions", "true"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "last_restored"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.logging.debug", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.logging.verbose", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.lxcfs.cpu_shares", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.lxcfs.load_average", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.deployed", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.version", "19.2.1"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.fsid", "11111111-2222-3333-4444-555555555555"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.#", "2"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.0.host", "node-01"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.0.device", "/dev/disk/by-id/nvme-osd-0"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.1.host", "node-02"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.1.device", "/dev/disk/by-id/nvme-osd-1"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ovn.deployed", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ovn.version", "25.03.0"),
+
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "id", "incus-lts-7.0"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.logging.debug", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.logging.verbose", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.ceph.deployed", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_lts", "incus.services.ceph.version"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_lts", "incus.services.ceph.fsid"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.ceph.osds.#", "0"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.ovn.deployed", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.ovn.version", "25.03.0"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationDataSourceIncusUndeployed(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_application" "incus" {
+  name = "incus"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "id", "incus"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "name", "incus"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "is_primary", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "initialized", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "pin_current_versions", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "last_restored"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.logging.debug", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.logging.verbose", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.lxcfs.cpu_shares", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.lxcfs.load_average", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.deployed", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.ceph.version"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.ceph.fsid"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.#", "0"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ovn.deployed", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.ovn.version"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationDataSourceErrors(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_application" "missing" {
+  name = "nonexistent"
+}
+`,
+				ExpectError: regexp.MustCompile(`application not found`),
+			},
+			{
+				Config: mock.providerBlock() + `
+data "incusos_application" "empty" {
+  name = "   "
+}
+`,
+				ExpectError: regexp.MustCompile(`must not be empty or whitespace`),
 			},
 		},
 	})

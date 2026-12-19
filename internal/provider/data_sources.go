@@ -2,10 +2,12 @@ package provider
 
 import (
 	"context"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	osapi "github.com/lxc/incus-os/incus-osd/api"
 
@@ -689,6 +691,283 @@ func (d *systemResourcesDataSource) Read(ctx context.Context, _ datasource.ReadR
 		ID:   types.StringValue("system-resources"),
 		JSON: types.StringValue(string(raw)),
 	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+}
+
+// ==================== data.incusos_application ====================
+
+var _ datasource.DataSource = (*applicationDataSource)(nil)
+
+type applicationDataSource struct{ client *client.Client }
+
+type applicationDataSourceModel struct {
+	ID                 types.String               `tfsdk:"id"`
+	Name               types.String               `tfsdk:"name"`
+	IsPrimary          types.Bool                 `tfsdk:"is_primary"`
+	Initialized        types.Bool                 `tfsdk:"initialized"`
+	FriendlyVersion    types.String               `tfsdk:"friendly_version"`
+	Version            types.String               `tfsdk:"version"`
+	AvailableVersions  types.List                 `tfsdk:"available_versions"`
+	LastRestored       types.String               `tfsdk:"last_restored"`
+	PinCurrentVersions types.Bool                 `tfsdk:"pin_current_versions"`
+	Incus              *applicationIncusDataModel `tfsdk:"incus"`
+}
+
+type applicationIncusDataModel struct {
+	Logging  applicationIncusLoggingModel      `tfsdk:"logging"`
+	LXCFS    applicationIncusLXCFSModel        `tfsdk:"lxcfs"`
+	Services applicationIncusServicesDataModel `tfsdk:"services"`
+}
+
+type applicationIncusServicesDataModel struct {
+	Ceph applicationIncusCephDataModel `tfsdk:"ceph"`
+	OVN  applicationIncusOVNDataModel  `tfsdk:"ovn"`
+}
+
+type applicationIncusCephDataModel struct {
+	Deployed types.Bool                         `tfsdk:"deployed"`
+	Version  types.String                       `tfsdk:"version"`
+	FSID     types.String                       `tfsdk:"fsid"`
+	OSDs     []applicationIncusCephOSDDataModel `tfsdk:"osds"`
+}
+
+type applicationIncusCephOSDDataModel struct {
+	Host   types.String `tfsdk:"host"`
+	Device types.String `tfsdk:"device"`
+}
+
+type applicationIncusOVNDataModel struct {
+	Deployed types.Bool   `tfsdk:"deployed"`
+	Version  types.String `tfsdk:"version"`
+}
+
+func NewApplicationDataSource() datasource.DataSource { return &applicationDataSource{} }
+
+func (d *applicationDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_application"
+}
+
+func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph and OVN) when `name` is `incus` or an `incus-*` edition.",
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				Computed: true,
+			},
+			"name": schema.StringAttribute{
+				MarkdownDescription: "Application name (e.g., `incus`, `incus-lts-7.0`, `gpu-support`, `debug`).",
+				Required:            true,
+				Validators: []validator.String{
+					stringNonEmptyValidator{},
+				},
+			},
+			"is_primary": schema.BoolAttribute{
+				MarkdownDescription: "Whether this is the primary application on the IncusOS host.",
+				Computed:            true,
+			},
+			"initialized": schema.BoolAttribute{
+				MarkdownDescription: "Whether the application has been initialized.",
+				Computed:            true,
+			},
+			"friendly_version": schema.StringAttribute{
+				MarkdownDescription: "Human-readable application version string.",
+				Computed:            true,
+			},
+			"version": schema.StringAttribute{
+				MarkdownDescription: "Installed application version identifier.",
+				Computed:            true,
+			},
+			"available_versions": schema.ListAttribute{
+				MarkdownDescription: "List of locally available versions for this application.",
+				ElementType:         types.StringType,
+				Computed:            true,
+			},
+			"last_restored": schema.StringAttribute{
+				MarkdownDescription: "RFC3339 timestamp when the application was last restored from backup, or null if never restored.",
+				Computed:            true,
+			},
+			"pin_current_versions": schema.BoolAttribute{
+				MarkdownDescription: "When true, newer versions of this application are not downloaded.",
+				Computed:            true,
+			},
+			"incus": schema.SingleNestedAttribute{
+				MarkdownDescription: "Incus-specific application configuration and managed service state. Populated when `name` is `incus` or an `incus-*` edition, and `null` for other applications.",
+				Computed:            true,
+				Attributes: map[string]schema.Attribute{
+					"logging": schema.SingleNestedAttribute{
+						MarkdownDescription: "Incus daemon logging options.",
+						Computed:            true,
+						Attributes: map[string]schema.Attribute{
+							"debug": schema.BoolAttribute{
+								MarkdownDescription: "Whether debug messages are logged in addition to informational messages.",
+								Computed:            true,
+							},
+							"verbose": schema.BoolAttribute{
+								MarkdownDescription: "Whether informational messages are logged rather than only warnings and errors.",
+								Computed:            true,
+							},
+						},
+					},
+					"lxcfs": schema.SingleNestedAttribute{
+						MarkdownDescription: "LXCFS behavior options for containers.",
+						Computed:            true,
+						Attributes: map[string]schema.Attribute{
+							"cpu_shares": schema.BoolAttribute{
+								MarkdownDescription: "Whether container CPU allowance is taken into account when reporting available CPUs.",
+								Computed:            true,
+							},
+							"load_average": schema.BoolAttribute{
+								MarkdownDescription: "Whether a per-container load average is reported rather than the host load average.",
+								Computed:            true,
+							},
+						},
+					},
+					"services": schema.SingleNestedAttribute{
+						MarkdownDescription: "State of services managed through the Incus application.",
+						Computed:            true,
+						Attributes: map[string]schema.Attribute{
+							"ceph": schema.SingleNestedAttribute{
+								MarkdownDescription: "State of the managed Ceph cluster.",
+								Computed:            true,
+								Attributes: map[string]schema.Attribute{
+									"deployed": schema.BoolAttribute{
+										MarkdownDescription: "Whether a managed Ceph cluster is deployed.",
+										Computed:            true,
+									},
+									"version": schema.StringAttribute{
+										MarkdownDescription: "Deployed Ceph version, or null when not deployed.",
+										Computed:            true,
+									},
+									"fsid": schema.StringAttribute{
+										MarkdownDescription: "Ceph cluster FSID, or null when not deployed.",
+										Computed:            true,
+									},
+									"osds": schema.ListNestedAttribute{
+										MarkdownDescription: "List of OSDs in the managed Ceph cluster.",
+										Computed:            true,
+										NestedObject: schema.NestedAttributeObject{
+											Attributes: map[string]schema.Attribute{
+												"host": schema.StringAttribute{
+													MarkdownDescription: "Host name where the OSD resides.",
+													Computed:            true,
+												},
+												"device": schema.StringAttribute{
+													MarkdownDescription: "Block device path used by the OSD.",
+													Computed:            true,
+												},
+											},
+										},
+									},
+								},
+							},
+							"ovn": schema.SingleNestedAttribute{
+								MarkdownDescription: "State of the managed OVN control plane.",
+								Computed:            true,
+								Attributes: map[string]schema.Attribute{
+									"deployed": schema.BoolAttribute{
+										MarkdownDescription: "Whether a managed OVN control plane is deployed.",
+										Computed:            true,
+									},
+									"version": schema.StringAttribute{
+										MarkdownDescription: "Deployed OVN version, or null when not deployed.",
+										Computed:            true,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func (d *applicationDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	d.client = extractClient(req.ProviderData, &resp.Diagnostics)
+}
+
+func populateApplicationBaseState(ctx context.Context, state *applicationDataSourceModel, appState osapi.ApplicationState, appConfig osapi.ApplicationConfig, diags *diag.Diagnostics) {
+	lastRestored := types.StringNull()
+	if appState.LastRestored != nil && !appState.LastRestored.IsZero() {
+		lastRestored = types.StringValue(appState.LastRestored.Format(time.RFC3339Nano))
+	}
+
+	state.IsPrimary = types.BoolValue(appState.IsPrimary)
+	state.Initialized = types.BoolValue(appState.Initialized)
+	state.FriendlyVersion = types.StringValue(appState.FriendlyVersion)
+	state.Version = types.StringValue(appState.Version)
+	state.AvailableVersions = stringSliceToList(ctx, appState.AvailableVersions, false, diags)
+	state.LastRestored = lastRestored
+	state.PinCurrentVersions = types.BoolValue(appConfig.PinCurrentVersions)
+}
+
+func (d *applicationDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var config applicationDataSourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	name := config.Name.ValueString()
+	state := applicationDataSourceModel{
+		ID:   types.StringValue(name),
+		Name: types.StringValue(name),
+	}
+
+	if isIncusApplication(name) {
+		res, err := d.client.GetApplicationIncus(ctx, name)
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to read application", err.Error())
+			return
+		}
+
+		populateApplicationBaseState(ctx, &state, res.State.ApplicationState, res.Config.ApplicationConfig, &resp.Diagnostics)
+
+		osds := make([]applicationIncusCephOSDDataModel, 0, len(res.State.Services.Ceph.OSDs))
+		for _, osd := range res.State.Services.Ceph.OSDs {
+			osds = append(osds, applicationIncusCephOSDDataModel{
+				Host:   types.StringValue(osd.Host),
+				Device: types.StringValue(osd.Device),
+			})
+		}
+
+		state.Incus = &applicationIncusDataModel{
+			Logging: applicationIncusLoggingModel{
+				Debug:   types.BoolValue(res.Config.Logging.Debug),
+				Verbose: types.BoolValue(res.Config.Logging.Verbose),
+			},
+			LXCFS: applicationIncusLXCFSModel{
+				CPUShares:   types.BoolValue(res.Config.LXCFS.CPUShares),
+				LoadAverage: types.BoolValue(res.Config.LXCFS.LoadAverage),
+			},
+			Services: applicationIncusServicesDataModel{
+				Ceph: applicationIncusCephDataModel{
+					Deployed: types.BoolValue(res.State.Services.Ceph.Deployed),
+					Version:  stringValueOrNull(res.State.Services.Ceph.Version, true),
+					FSID:     stringValueOrNull(res.State.Services.Ceph.FSID, true),
+					OSDs:     osds,
+				},
+				OVN: applicationIncusOVNDataModel{
+					Deployed: types.BoolValue(res.State.Services.OVN.Deployed),
+					Version:  stringValueOrNull(res.State.Services.OVN.Version, true),
+				},
+			},
+		}
+	} else {
+		res, err := d.client.GetApplication(ctx, name)
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to read application", err.Error())
+			return
+		}
+
+		populateApplicationBaseState(ctx, &state, res.State, res.Config, &resp.Diagnostics)
+		state.Incus = nil
+	}
+
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
