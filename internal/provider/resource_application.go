@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -64,7 +63,7 @@ type applicationIncusLXCFSModel struct {
 }
 
 func isIncusApplication(name string) bool {
-	return name == "incus" || strings.HasPrefix(name, "incus-")
+	return name == "incus" || name == "incus-lts-7.0"
 }
 
 func validateIncusConfig(name string, hasIncus bool, diags *diag.Diagnostics) {
@@ -72,7 +71,7 @@ func validateIncusConfig(name string, hasIncus bool, diags *diag.Diagnostics) {
 		diags.AddAttributeError(
 			path.Root("incus"),
 			"Invalid Incus application configuration",
-			fmt.Sprintf("The `incus` attribute can only be set when `name` is `incus` or an `incus-*` edition, got %q.", name),
+			fmt.Sprintf("The `incus` attribute can only be set when `name` is `incus` or `incus-lts-7.0`, got %q.", name),
 		)
 	}
 }
@@ -109,7 +108,7 @@ func (r *applicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Default:             booldefault.StaticBool(false),
 			},
 			"incus": schema.SingleNestedAttribute{
-				MarkdownDescription: "Incus-specific application configuration (only valid when `name` is `incus` or an `incus-*` edition such as `incus-lts-7.0`). Changing these options restarts the Incus daemon.",
+				MarkdownDescription: "Incus-specific application configuration (only valid when `name` is `incus` or `incus-lts-7.0`). Changing these options restarts the Incus daemon.",
 				Optional:            true,
 				Attributes: map[string]schema.Attribute{
 					"logging": schema.SingleNestedAttribute{

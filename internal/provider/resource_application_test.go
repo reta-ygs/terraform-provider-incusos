@@ -104,6 +104,30 @@ func TestApplicationValidateConfigUnknownNestedObjects(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:    "known incus object on incus-ceph auxiliary app rejects",
+			appName: tftypes.NewValue(tftypes.String, "incus-ceph"),
+			incus: tftypes.NewValue(incusType, map[string]tftypes.Value{
+				"logging": tftypes.NewValue(loggingType, map[string]tftypes.Value{
+					"debug":   tftypes.NewValue(tftypes.Bool, true),
+					"verbose": tftypes.NewValue(tftypes.Bool, nil),
+				}),
+				"lxcfs": tftypes.NewValue(lxcfsType, nil),
+			}),
+			wantError: true,
+		},
+		{
+			name:    "known incus object on incus-linstor auxiliary app rejects",
+			appName: tftypes.NewValue(tftypes.String, "incus-linstor"),
+			incus: tftypes.NewValue(incusType, map[string]tftypes.Value{
+				"logging": tftypes.NewValue(loggingType, map[string]tftypes.Value{
+					"debug":   tftypes.NewValue(tftypes.Bool, true),
+					"verbose": tftypes.NewValue(tftypes.Bool, nil),
+				}),
+				"lxcfs": tftypes.NewValue(lxcfsType, nil),
+			}),
+			wantError: true,
+		},
+		{
 			name:    "unknown name with known incus object defers without error",
 			appName: tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
 			incus: tftypes.NewValue(incusType, map[string]tftypes.Value{

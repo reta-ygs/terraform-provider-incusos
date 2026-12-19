@@ -21,7 +21,7 @@ Manages an IncusOS application (`/1.0/applications/{name}`), such as `gpu-suppor
 
 ### Optional
 
-- `incus` (Attributes) Incus-specific application configuration (only valid when `name` is `incus` or an `incus-*` edition such as `incus-lts-7.0`). Changing these options restarts the Incus daemon. (see [below for nested schema](#nestedatt--incus))
+- `incus` (Attributes) Incus-specific application configuration (only valid when `name` is `incus` or `incus-lts-7.0`). Changing these options restarts the Incus daemon. (see [below for nested schema](#nestedatt--incus))
 - `pin_current_versions` (Boolean) When true, prevent newer versions of this application from being downloaded.
 
 ### Read-Only

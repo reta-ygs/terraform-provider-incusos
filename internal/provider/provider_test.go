@@ -2389,9 +2389,40 @@ func TestAccApplicationDataSourceNonIncus(t *testing.T) {
 		t.Fatalf("marshal debug: %v", err)
 	}
 
+	incusCephRaw, err := json.Marshal(osapi.Application{
+		Config: osapi.ApplicationConfig{
+			PinCurrentVersions: true,
+		},
+		State: osapi.ApplicationState{
+			IsPrimary:         false,
+			Initialized:       true,
+			FriendlyVersion:   "19.2.1 [202612180000]",
+			Version:           "202612180000",
+			AvailableVersions: []string{"202612180000"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal incus-ceph: %v", err)
+	}
+
+	incusLinstorRaw, err := json.Marshal(osapi.Application{
+		State: osapi.ApplicationState{
+			IsPrimary:         false,
+			Initialized:       true,
+			FriendlyVersion:   "1.30.0 [202612180000]",
+			Version:           "202612180000",
+			AvailableVersions: []string{"202612180000"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal incus-linstor: %v", err)
+	}
+
 	mock.mu.Lock()
 	mock.applications["gpu-support"] = gpuRaw
 	mock.applications["debug"] = debugRaw
+	mock.applications["incus-ceph"] = incusCephRaw
+	mock.applications["incus-linstor"] = incusLinstorRaw
 	mock.mu.Unlock()
 
 	resource.UnitTest(t, resource.TestCase{
@@ -2405,6 +2436,14 @@ data "incusos_application" "gpu" {
 
 data "incusos_application" "debug" {
   name = "debug"
+}
+
+data "incusos_application" "incus_ceph" {
+  name = "incus-ceph"
+}
+
+data "incusos_application" "incus_linstor" {
+  name = "incus-linstor"
 }
 `,
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -2429,6 +2468,28 @@ data "incusos_application" "debug" {
 					resource.TestCheckResourceAttr("data.incusos_application.debug", "pin_current_versions", "false"),
 					resource.TestCheckNoResourceAttr("data.incusos_application.debug", "last_restored"),
 					resource.TestCheckNoResourceAttr("data.incusos_application.debug", "incus"),
+
+					resource.TestCheckResourceAttr("data.incusos_application.incus_ceph", "id", "incus-ceph"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_ceph", "name", "incus-ceph"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_ceph", "is_primary", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_ceph", "initialized", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_ceph", "friendly_version", "19.2.1 [202612180000]"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_ceph", "version", "202612180000"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_ceph", "available_versions.#", "1"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_ceph", "pin_current_versions", "true"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_ceph", "incus"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_ceph", "incus.services.ceph.deployed"),
+
+					resource.TestCheckResourceAttr("data.incusos_application.incus_linstor", "id", "incus-linstor"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_linstor", "name", "incus-linstor"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_linstor", "is_primary", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_linstor", "initialized", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_linstor", "friendly_version", "1.30.0 [202612180000]"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_linstor", "version", "202612180000"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_linstor", "available_versions.#", "1"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_linstor", "pin_current_versions", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_linstor", "incus"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_linstor", "incus.services.ovn.deployed"),
 				),
 			},
 		},
@@ -2568,6 +2629,33 @@ data "incusos_application" "incus_lts" {
 func TestAccApplicationDataSourceIncusUndeployed(t *testing.T) {
 	mock := newMockIncusOSServer(t)
 
+	// Upstream Ceph status can report a non-empty FSID with deployed=false while
+	// cluster initialization is in progress before the first control container exists.
+	initializingRaw, err := json.Marshal(osapi.ApplicationIncus{
+		State: osapi.ApplicationIncusState{
+			ApplicationState: osapi.ApplicationState{
+				IsPrimary:         true,
+				Initialized:       true,
+				FriendlyVersion:   "7.0.5 [202612190000]",
+				Version:           "202612190000",
+				AvailableVersions: []string{"202612190000"},
+			},
+			Services: osapi.ApplicationIncusStateServices{
+				Ceph: osapi.ApplicationIncusStateServicesCeph{
+					Deployed: false,
+					FSID:     "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal incus-lts-7.0: %v", err)
+	}
+
+	mock.mu.Lock()
+	mock.applications["incus-lts-7.0"] = initializingRaw
+	mock.mu.Unlock()
+
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
 		Steps: []resource.TestStep{
@@ -2575,6 +2663,10 @@ func TestAccApplicationDataSourceIncusUndeployed(t *testing.T) {
 				Config: mock.providerBlock() + `
 data "incusos_application" "incus" {
   name = "incus"
+}
+
+data "incusos_application" "incus_initializing" {
+  name = "incus-lts-7.0"
 }
 `,
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -2594,6 +2686,14 @@ data "incusos_application" "incus" {
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.#", "0"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ovn.deployed", "false"),
 					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.ovn.version"),
+
+					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "id", "incus-lts-7.0"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "incus.services.ceph.deployed", "false"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "incus.services.ceph.fsid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_initializing", "incus.services.ceph.version"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "incus.services.ceph.osds.#", "0"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "incus.services.ovn.deployed", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_initializing", "incus.services.ovn.version"),
 				),
 			},
 		},

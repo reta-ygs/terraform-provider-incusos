@@ -749,13 +749,13 @@ func (d *applicationDataSource) Metadata(_ context.Context, req datasource.Metad
 
 func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph and OVN) when `name` is `incus` or an `incus-*` edition.",
+		MarkdownDescription: "Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph and OVN) when `name` is `incus` or `incus-lts-7.0`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true,
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Application name (e.g., `incus`, `incus-lts-7.0`, `gpu-support`, `debug`).",
+				MarkdownDescription: "Application name (e.g., `incus`, `incus-lts-7.0`, `incus-ceph`, `incus-linstor`, `gpu-support`, `debug`).",
 				Required:            true,
 				Validators: []validator.String{
 					stringNonEmptyValidator{},
@@ -791,7 +791,7 @@ func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 				Computed:            true,
 			},
 			"incus": schema.SingleNestedAttribute{
-				MarkdownDescription: "Incus-specific application configuration and managed service state. Populated when `name` is `incus` or an `incus-*` edition, and `null` for other applications.",
+				MarkdownDescription: "Incus-specific application configuration and managed service state. Populated when `name` is `incus` or `incus-lts-7.0`, and `null` for other applications (including auxiliary applications such as `incus-ceph` and `incus-linstor`).",
 				Computed:            true,
 				Attributes: map[string]schema.Attribute{
 					"logging": schema.SingleNestedAttribute{
@@ -835,11 +835,11 @@ func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 										Computed:            true,
 									},
 									"version": schema.StringAttribute{
-										MarkdownDescription: "Deployed Ceph version, or null when not deployed.",
+										MarkdownDescription: "Deployed Ceph version, or null when empty.",
 										Computed:            true,
 									},
 									"fsid": schema.StringAttribute{
-										MarkdownDescription: "Ceph cluster FSID, or null when not deployed.",
+										MarkdownDescription: "Ceph cluster FSID, or null when empty. May be populated while cluster initialization is in progress; use `deployed` to check whether the Ceph cluster is deployed.",
 										Computed:            true,
 									},
 									"osds": schema.ListNestedAttribute{
@@ -869,7 +869,7 @@ func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 										Computed:            true,
 									},
 									"version": schema.StringAttribute{
-										MarkdownDescription: "Deployed OVN version, or null when not deployed.",
+										MarkdownDescription: "Deployed OVN version, or null when empty.",
 										Computed:            true,
 									},
 								},

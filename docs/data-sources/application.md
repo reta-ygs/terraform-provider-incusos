@@ -3,12 +3,12 @@
 page_title: "incusos_application Data Source - incusos"
 subcategory: ""
 description: |-
-  Reads state and configuration of an installed IncusOS application from GET /1.0/applications/{name}, including Incus-managed service status (Ceph and OVN) when name is incus or an incus-* edition.
+  Reads state and configuration of an installed IncusOS application from GET /1.0/applications/{name}, including Incus-managed service status (Ceph and OVN) when name is incus or incus-lts-7.0.
 ---
 
 # incusos_application (Data Source)
 
-Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph and OVN) when `name` is `incus` or an `incus-*` edition.
+Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph and OVN) when `name` is `incus` or `incus-lts-7.0`.
 
 
 
@@ -17,14 +17,14 @@ Reads state and configuration of an installed IncusOS application from `GET /1.0
 
 ### Required
 
-- `name` (String) Application name (e.g., `incus`, `incus-lts-7.0`, `gpu-support`, `debug`).
+- `name` (String) Application name (e.g., `incus`, `incus-lts-7.0`, `incus-ceph`, `incus-linstor`, `gpu-support`, `debug`).
 
 ### Read-Only
 
 - `available_versions` (List of String) List of locally available versions for this application.
 - `friendly_version` (String) Human-readable application version string.
 - `id` (String) The ID of this resource.
-- `incus` (Attributes) Incus-specific application configuration and managed service state. Populated when `name` is `incus` or an `incus-*` edition, and `null` for other applications. (see [below for nested schema](#nestedatt--incus))
+- `incus` (Attributes) Incus-specific application configuration and managed service state. Populated when `name` is `incus` or `incus-lts-7.0`, and `null` for other applications (including auxiliary applications such as `incus-ceph` and `incus-linstor`). (see [below for nested schema](#nestedatt--incus))
 - `initialized` (Boolean) Whether the application has been initialized.
 - `is_primary` (Boolean) Whether this is the primary application on the IncusOS host.
 - `last_restored` (String) RFC3339 timestamp when the application was last restored from backup, or null if never restored.
@@ -72,9 +72,9 @@ Read-Only:
 Read-Only:
 
 - `deployed` (Boolean) Whether a managed Ceph cluster is deployed.
-- `fsid` (String) Ceph cluster FSID, or null when not deployed.
+- `fsid` (String) Ceph cluster FSID, or null when empty. May be populated while cluster initialization is in progress; use `deployed` to check whether the Ceph cluster is deployed.
 - `osds` (Attributes List) List of OSDs in the managed Ceph cluster. (see [below for nested schema](#nestedatt--incus--services--ceph--osds))
-- `version` (String) Deployed Ceph version, or null when not deployed.
+- `version` (String) Deployed Ceph version, or null when empty.
 
 <a id="nestedatt--incus--services--ceph--osds"></a>
 ### Nested Schema for `incus.services.ceph.osds`
@@ -92,4 +92,4 @@ Read-Only:
 Read-Only:
 
 - `deployed` (Boolean) Whether a managed OVN control plane is deployed.
-- `version` (String) Deployed OVN version, or null when not deployed.
+- `version` (String) Deployed OVN version, or null when empty.
