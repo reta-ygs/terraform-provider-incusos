@@ -720,8 +720,9 @@ type applicationIncusDataModel struct {
 }
 
 type applicationIncusServicesDataModel struct {
-	Ceph applicationIncusCephDataModel `tfsdk:"ceph"`
-	OVN  applicationIncusOVNDataModel  `tfsdk:"ovn"`
+	Ceph         applicationIncusCephDataModel         `tfsdk:"ceph"`
+	OVN          applicationIncusOVNDataModel          `tfsdk:"ovn"`
+	ReverseProxy applicationIncusReverseProxyDataModel `tfsdk:"reverse_proxy"`
 }
 
 type applicationIncusCephDataModel struct {
@@ -741,6 +742,13 @@ type applicationIncusOVNDataModel struct {
 	Version  types.String `tfsdk:"version"`
 }
 
+type applicationIncusReverseProxyDataModel struct {
+	Deployed types.Bool   `tfsdk:"deployed"`
+	Version  types.String `tfsdk:"version"`
+	Domain   types.String `tfsdk:"domain"`
+	URL      types.String `tfsdk:"url"`
+}
+
 func NewApplicationDataSource() datasource.DataSource { return &applicationDataSource{} }
 
 func (d *applicationDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -749,7 +757,7 @@ func (d *applicationDataSource) Metadata(_ context.Context, req datasource.Metad
 
 func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph and OVN) when `name` is `incus` or `incus-lts-7.0`.",
+		MarkdownDescription: "Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph, OVN, and reverse proxy) when `name` is `incus` or `incus-lts-7.0`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true,
@@ -874,6 +882,28 @@ func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 									},
 								},
 							},
+							"reverse_proxy": schema.SingleNestedAttribute{
+								MarkdownDescription: "State of the managed reverse proxy.",
+								Computed:            true,
+								Attributes: map[string]schema.Attribute{
+									"deployed": schema.BoolAttribute{
+										MarkdownDescription: "Whether a managed reverse proxy is deployed.",
+										Computed:            true,
+									},
+									"version": schema.StringAttribute{
+										MarkdownDescription: "Deployed reverse proxy version, or null when empty.",
+										Computed:            true,
+									},
+									"domain": schema.StringAttribute{
+										MarkdownDescription: "Configured reverse proxy domain, or null when empty.",
+										Computed:            true,
+									},
+									"url": schema.StringAttribute{
+										MarkdownDescription: "URL where the reverse proxy homepage can be reached, or null when empty.",
+										Computed:            true,
+									},
+								},
+							},
 						},
 					},
 				},
@@ -950,6 +980,12 @@ func (d *applicationDataSource) Read(ctx context.Context, req datasource.ReadReq
 				OVN: applicationIncusOVNDataModel{
 					Deployed: types.BoolValue(res.State.Services.OVN.Deployed),
 					Version:  stringValueOrNull(res.State.Services.OVN.Version, true),
+				},
+				ReverseProxy: applicationIncusReverseProxyDataModel{
+					Deployed: types.BoolValue(res.State.Services.ReverseProxy.Deployed),
+					Version:  stringValueOrNull(res.State.Services.ReverseProxy.Version, true),
+					Domain:   stringValueOrNull(res.State.Services.ReverseProxy.Domain, true),
+					URL:      stringValueOrNull(res.State.Services.ReverseProxy.URL, true),
 				},
 			},
 		}

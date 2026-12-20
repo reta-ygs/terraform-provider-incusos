@@ -28,8 +28,11 @@ Manages IncusOS system update policy (`/1.0/system/update`).
 
 ### Read-Only
 
+- `application_status` (Map of String) Update status of each installed application (`up_to_date`, `update_pending`, `needs_reboot`). Empty until the first update check after boot.
 - `id` (String) The ID of this resource.
+- `in_progress` (Boolean) Whether IncusOS is currently checking for, downloading, or applying updates.
 - `needs_reboot` (Boolean) Whether the host requires a reboot to apply a pending OS update.
+- `os_status` (String) Update status of the OS (`up_to_date`, `update_pending`, `needs_reboot`), or null until the first update check after boot.
 - `status` (String) Current update daemon status.
 
 <a id="nestedatt--maintenance_windows"></a>

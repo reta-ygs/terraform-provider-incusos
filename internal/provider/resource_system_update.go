@@ -34,6 +34,9 @@ type systemUpdateModel struct {
 	SkipStartupCheck   types.Bool                        `tfsdk:"skip_startup_check"`
 	Status             types.String                      `tfsdk:"status"`
 	NeedsReboot        types.Bool                        `tfsdk:"needs_reboot"`
+	InProgress         types.Bool                        `tfsdk:"in_progress"`
+	OSStatus           types.String                      `tfsdk:"os_status"`
+	ApplicationStatus  types.Map                         `tfsdk:"application_status"`
 }
 
 type systemUpdateMaintenanceWinModel struct {
@@ -121,6 +124,19 @@ func (r *systemUpdateResource) Schema(_ context.Context, _ resource.SchemaReques
 			},
 			"needs_reboot": schema.BoolAttribute{
 				MarkdownDescription: "Whether the host requires a reboot to apply a pending OS update.",
+				Computed:            true,
+			},
+			"in_progress": schema.BoolAttribute{
+				MarkdownDescription: "Whether IncusOS is currently checking for, downloading, or applying updates.",
+				Computed:            true,
+			},
+			"os_status": schema.StringAttribute{
+				MarkdownDescription: "Update status of the OS (`up_to_date`, `update_pending`, `needs_reboot`), or null until the first update check after boot.",
+				Computed:            true,
+			},
+			"application_status": schema.MapAttribute{
+				MarkdownDescription: "Update status of each installed application (`up_to_date`, `update_pending`, `needs_reboot`). Empty until the first update check after boot.",
+				ElementType:         types.StringType,
 				Computed:            true,
 			},
 		},
@@ -235,6 +251,14 @@ func (r *systemUpdateResource) readIntoModel(ctx context.Context, model *systemU
 	model.SkipStartupCheck = types.BoolValue(res.Config.SkipStartupCheck)
 	model.Status = types.StringValue(res.State.Status)
 	model.NeedsReboot = types.BoolValue(res.State.NeedsReboot)
+	model.InProgress = types.BoolValue(res.State.InProgress)
+	model.OSStatus = stringValueOrNull(string(res.State.OSStatus), true)
+
+	appStatus := make(map[string]string, len(res.State.ApplicationStatus))
+	for name, status := range res.State.ApplicationStatus {
+		appStatus[name] = string(status)
+	}
+	model.ApplicationStatus = stringMapToMap(ctx, appStatus, false, diags)
 
 	if len(res.Config.MaintenanceWindows) == 0 {
 		if model.MaintenanceWindows != nil {
