@@ -3,12 +3,12 @@
 page_title: "incusos_application Data Source - incusos"
 subcategory: ""
 description: |-
-  Reads state and configuration of an installed IncusOS application from GET /1.0/applications/{name}, including Incus-managed service status (Ceph and OVN) when name is incus or incus-lts-7.0.
+  Reads state and configuration of an installed IncusOS application from GET /1.0/applications/{name}, including Incus-managed service status (Ceph, OVN, and reverse proxy) when name is incus or incus-lts-7.0.
 ---
 
 # incusos_application (Data Source)
 
-Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph and OVN) when `name` is `incus` or `incus-lts-7.0`.
+Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph, OVN, and reverse proxy) when `name` is `incus` or `incus-lts-7.0`.
 
 
 
@@ -65,6 +65,7 @@ Read-Only:
 
 - `ceph` (Attributes) State of the managed Ceph cluster. (see [below for nested schema](#nestedatt--incus--services--ceph))
 - `ovn` (Attributes) State of the managed OVN control plane. (see [below for nested schema](#nestedatt--incus--services--ovn))
+- `reverse_proxy` (Attributes) State of the managed reverse proxy. (see [below for nested schema](#nestedatt--incus--services--reverse_proxy))
 
 <a id="nestedatt--incus--services--ceph"></a>
 ### Nested Schema for `incus.services.ceph`
@@ -93,3 +94,14 @@ Read-Only:
 
 - `deployed` (Boolean) Whether a managed OVN control plane is deployed.
 - `version` (String) Deployed OVN version, or null when empty.
+
+
+<a id="nestedatt--incus--services--reverse_proxy"></a>
+### Nested Schema for `incus.services.reverse_proxy`
+
+Read-Only:
+
+- `deployed` (Boolean) Whether a managed reverse proxy is deployed.
+- `domain` (String) Configured reverse proxy domain, or null when empty.
+- `url` (String) URL where the reverse proxy homepage can be reached, or null when empty.
+- `version` (String) Deployed reverse proxy version, or null when empty.

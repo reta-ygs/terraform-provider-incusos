@@ -200,6 +200,9 @@ resource "incusos_system_fallback_listener" "this" {
 					resource.TestCheckResourceAttr("incusos_system_security.this", "tpm_status", "ok"),
 					resource.TestCheckResourceAttr("incusos_system_update.this", "channel", "stable"),
 					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "false"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "in_progress", "false"),
+					resource.TestCheckNoResourceAttr("incusos_system_update.this", "os_status"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "application_status.%", "0"),
 					resource.TestCheckResourceAttr("incusos_system_fallback_listener.this", "active", "true"),
 				),
 			},
@@ -1046,6 +1049,89 @@ resource "incusos_system_update" "this" {
 `,
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("incusos_system_update.this", "skip_startup_check", "false"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemUpdateStatusFields(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_update" "this" {
+  channel         = "stable"
+  check_frequency = "6h"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_update.this", "in_progress", "false"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "needs_reboot", "false"),
+					resource.TestCheckNoResourceAttr("incusos_system_update.this", "os_status"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "application_status.%", "0"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_update.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				PreConfig: func() {
+					mock.mu.Lock()
+					mock.update.State.InProgress = true
+					mock.update.State.NeedsReboot = true
+					mock.update.State.OSStatus = osapi.SystemUpdateStatusNeedsReboot
+					mock.update.State.ApplicationStatus = map[string]osapi.SystemUpdateStatus{
+						"incus":       osapi.SystemUpdateStatusUpToDate,
+						"gpu-support": osapi.SystemUpdateStatusUpdatePending,
+					}
+					mock.mu.Unlock()
+				},
+				Config: mock.providerBlock() + `
+resource "incusos_system_update" "this" {
+  channel         = "stable"
+  check_frequency = "12h"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_update.this", "in_progress", "true"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "needs_reboot", "true"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "os_status", "needs_reboot"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "application_status.%", "2"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "application_status.incus", "up_to_date"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "application_status.gpu-support", "update_pending"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_update.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				PreConfig: func() {
+					mock.mu.Lock()
+					mock.update.State.InProgress = false
+					mock.update.State.NeedsReboot = false
+					mock.update.State.OSStatus = ""
+					mock.update.State.ApplicationStatus = nil
+					mock.mu.Unlock()
+				},
+				Config: mock.providerBlock() + `
+resource "incusos_system_update" "this" {
+  channel         = "stable"
+  check_frequency = "12h"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_update.this", "in_progress", "false"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "needs_reboot", "false"),
+					resource.TestCheckNoResourceAttr("incusos_system_update.this", "os_status"),
+					resource.TestCheckResourceAttr("incusos_system_update.this", "application_status.%", "0"),
 				),
 			},
 		},
@@ -2461,6 +2547,7 @@ data "incusos_application" "incus_linstor" {
 					resource.TestCheckNoResourceAttr("data.incusos_application.gpu", "incus"),
 					resource.TestCheckNoResourceAttr("data.incusos_application.gpu", "incus.logging.debug"),
 					resource.TestCheckNoResourceAttr("data.incusos_application.gpu", "incus.services.ovn.deployed"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.gpu", "incus.services.reverse_proxy.deployed"),
 
 					resource.TestCheckResourceAttr("data.incusos_application.debug", "id", "debug"),
 					resource.TestCheckResourceAttr("data.incusos_application.debug", "name", "debug"),
@@ -2535,6 +2622,12 @@ func TestAccApplicationDataSourceIncusDeployed(t *testing.T) {
 					Deployed: true,
 					Version:  "25.03.0",
 				},
+				ReverseProxy: osapi.ApplicationIncusStateServicesReverseProxy{
+					Deployed: true,
+					Version:  "3.3.4",
+					Domain:   "incus.example.com",
+					URL:      "https://incus.example.com",
+				},
 			},
 		},
 	})
@@ -2560,6 +2653,11 @@ func TestAccApplicationDataSourceIncusDeployed(t *testing.T) {
 				OVN: osapi.ApplicationIncusStateServicesOVN{
 					Deployed: true,
 					Version:  "25.03.0",
+				},
+				ReverseProxy: osapi.ApplicationIncusStateServicesReverseProxy{
+					Deployed: true,
+					Version:  "3.3.4",
+					URL:      "https://192-0-2-10.nip.io",
 				},
 			},
 		},
@@ -2610,6 +2708,10 @@ data "incusos_application" "incus_lts" {
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.1.device", "/dev/disk/by-id/nvme-osd-1"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ovn.deployed", "true"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ovn.version", "25.03.0"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.deployed", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.version", "3.3.4"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.domain", "incus.example.com"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.url", "https://incus.example.com"),
 
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "id", "incus-lts-7.0"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.logging.debug", "false"),
@@ -2620,6 +2722,10 @@ data "incusos_application" "incus_lts" {
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.ceph.osds.#", "0"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.ovn.deployed", "true"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.ovn.version", "25.03.0"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.reverse_proxy.deployed", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.reverse_proxy.version", "3.3.4"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_lts", "incus.services.reverse_proxy.domain"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.reverse_proxy.url", "https://192-0-2-10.nip.io"),
 				),
 			},
 		},
@@ -2686,6 +2792,10 @@ data "incusos_application" "incus_initializing" {
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ceph.osds.#", "0"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.ovn.deployed", "false"),
 					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.ovn.version"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.deployed", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.version"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.domain"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.url"),
 
 					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "id", "incus-lts-7.0"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "incus.services.ceph.deployed", "false"),
@@ -2694,6 +2804,10 @@ data "incusos_application" "incus_initializing" {
 					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "incus.services.ceph.osds.#", "0"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "incus.services.ovn.deployed", "false"),
 					resource.TestCheckNoResourceAttr("data.incusos_application.incus_initializing", "incus.services.ovn.version"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus_initializing", "incus.services.reverse_proxy.deployed", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_initializing", "incus.services.reverse_proxy.version"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_initializing", "incus.services.reverse_proxy.domain"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus_initializing", "incus.services.reverse_proxy.url"),
 				),
 			},
 		},
