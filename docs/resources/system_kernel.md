@@ -58,7 +58,7 @@ Optional:
 
 Optional:
 
-- `gpu_memory_limit` (String) Maximum amount of system memory that GPU drivers may allocate, as a human-readable byte size string (e.g., `96GiB`). Uses the kernel default (half of system memory) when unset or `0`. Requires a reboot to take effect.
+- `gpu_memory_limit` (String) Maximum amount of system memory that GPU drivers may allocate, as a human-readable byte size string (e.g., `96GiB`), up to the host's physical RAM. IncusOS rounds the value down to a whole number of host memory pages; values smaller than one host page, `0`, or unset/empty use the kernel default (half of system memory). Requires a reboot to take effect and an IncusOS host version that supports `gpu_memory_limit`.
 - `numa_balancing` (String) Automatic NUMA balancing mode (`enabled` or `disabled`). Uses the kernel default when unset.
 - `persistent_hugepages` (Number)
 - `transparent_hugepages` (String) Transparent hugepages mode (`always`, `madvise`, or `never`). Defaults to `madvise` when unset.
@@ -118,7 +118,7 @@ Optional:
 Optional:
 
 - `arc_max_size` (String) Maximum size of the ZFS ARC, as a human-readable byte size string (e.g., `8GiB`). Uses the ZFS default when unset or `0`. Clearing it or setting it to `0` only takes effect on the next boot.
-- `vdev_async_read_max_active` (Number) Maximum number of asynchronous reads (such as read-ahead) that ZFS issues to each drive at once. Must be at least `1`. Uses the ZFS default when unset. Removing it only takes effect on the next boot.
-- `vdev_async_write_max_active` (Number) Maximum number of asynchronous writes (such as buffered writes) that ZFS issues to each drive at once. Must be at least `2`. Uses the ZFS default when unset. Removing it only takes effect on the next boot.
-- `vdev_sync_read_max_active` (Number) Maximum number of synchronous reads that ZFS issues to each drive at once. Must be at least `10`. Uses the ZFS default when unset. Removing it only takes effect on the next boot.
-- `vdev_sync_write_max_active` (Number) Maximum number of synchronous writes that ZFS issues to each drive at once. Must be at least `10`. Uses the ZFS default when unset. Removing it only takes effect on the next boot.
+- `vdev_async_read_max_active` (Number) Maximum number of asynchronous reads (such as read-ahead) that ZFS issues to each drive at once. Must be between `1` and `2147483647`. Uses the ZFS default when unset. Removing it only takes effect on the next boot. Requires an IncusOS host version that supports ZFS vdev queue depth limits.
+- `vdev_async_write_max_active` (Number) Maximum number of asynchronous writes (such as buffered writes) that ZFS issues to each drive at once. Must be between `2` and `2147483647`. Uses the ZFS default when unset. Removing it only takes effect on the next boot. Requires an IncusOS host version that supports ZFS vdev queue depth limits.
+- `vdev_sync_read_max_active` (Number) Maximum number of synchronous reads that ZFS issues to each drive at once. Must be between `10` and `2147483647`. Uses the ZFS default when unset. Removing it only takes effect on the next boot. Requires an IncusOS host version that supports ZFS vdev queue depth limits.
+- `vdev_sync_write_max_active` (Number) Maximum number of synchronous writes that ZFS issues to each drive at once. Must be between `10` and `2147483647`. Uses the ZFS default when unset. Removing it only takes effect on the next boot. Requires an IncusOS host version that supports ZFS vdev queue depth limits.
