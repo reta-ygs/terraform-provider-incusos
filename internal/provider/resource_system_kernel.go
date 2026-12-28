@@ -50,6 +50,7 @@ type systemKernelCPU struct {
 }
 
 type systemKernelMemory struct {
+	GPUMemoryLimit       types.String `tfsdk:"gpu_memory_limit"`
 	NUMABalancing        types.String `tfsdk:"numa_balancing"`
 	PersistentHugepages  types.Int64  `tfsdk:"persistent_hugepages"`
 	TransparentHugepages types.String `tfsdk:"transparent_hugepages"`
@@ -82,7 +83,11 @@ type systemKernelPCISRIOV struct {
 }
 
 type systemKernelZFS struct {
-	ARCMaxSize types.String `tfsdk:"arc_max_size"`
+	ARCMaxSize              types.String `tfsdk:"arc_max_size"`
+	VdevAsyncReadMaxActive  types.Int64  `tfsdk:"vdev_async_read_max_active"`
+	VdevAsyncWriteMaxActive types.Int64  `tfsdk:"vdev_async_write_max_active"`
+	VdevSyncReadMaxActive   types.Int64  `tfsdk:"vdev_sync_read_max_active"`
+	VdevSyncWriteMaxActive  types.Int64  `tfsdk:"vdev_sync_write_max_active"`
 }
 
 func NewSystemKernelResource() resource.Resource {
@@ -133,6 +138,13 @@ func (r *systemKernelResource) Schema(_ context.Context, _ resource.SchemaReques
 				MarkdownDescription: "Memory-specific kernel configuration.",
 				Optional:            true,
 				Attributes: map[string]schema.Attribute{
+					"gpu_memory_limit": schema.StringAttribute{
+						MarkdownDescription: "Maximum amount of system memory that GPU drivers may allocate, as a human-readable byte size string (e.g., `96GiB`). Uses the kernel default (half of system memory) when unset or `0`. Requires a reboot to take effect.",
+						Optional:            true,
+						Validators: []validator.String{
+							stringByteSizeValidator{},
+						},
+					},
 					"numa_balancing": schema.StringAttribute{
 						MarkdownDescription: "Automatic NUMA balancing mode (`enabled` or `disabled`). Uses the kernel default when unset.",
 						Optional:            true,
@@ -192,7 +204,41 @@ func (r *systemKernelResource) Schema(_ context.Context, _ resource.SchemaReques
 				MarkdownDescription: "ZFS kernel module configuration.",
 				Optional:            true,
 				Attributes: map[string]schema.Attribute{
-					"arc_max_size": schema.StringAttribute{Optional: true},
+					"arc_max_size": schema.StringAttribute{
+						MarkdownDescription: "Maximum size of the ZFS ARC, as a human-readable byte size string (e.g., `8GiB`). Uses the ZFS default when unset or `0`. Clearing it or setting it to `0` only takes effect on the next boot.",
+						Optional:            true,
+						Validators: []validator.String{
+							stringByteSizeValidator{},
+						},
+					},
+					"vdev_async_read_max_active": schema.Int64Attribute{
+						MarkdownDescription: "Maximum number of asynchronous reads (such as read-ahead) that ZFS issues to each drive at once. Must be at least `1`. Uses the ZFS default when unset. Removing it only takes effect on the next boot.",
+						Optional:            true,
+						Validators: []validator.Int64{
+							int64AtLeastValidator{min: 1},
+						},
+					},
+					"vdev_async_write_max_active": schema.Int64Attribute{
+						MarkdownDescription: "Maximum number of asynchronous writes (such as buffered writes) that ZFS issues to each drive at once. Must be at least `2`. Uses the ZFS default when unset. Removing it only takes effect on the next boot.",
+						Optional:            true,
+						Validators: []validator.Int64{
+							int64AtLeastValidator{min: 2},
+						},
+					},
+					"vdev_sync_read_max_active": schema.Int64Attribute{
+						MarkdownDescription: "Maximum number of synchronous reads that ZFS issues to each drive at once. Must be at least `10`. Uses the ZFS default when unset. Removing it only takes effect on the next boot.",
+						Optional:            true,
+						Validators: []validator.Int64{
+							int64AtLeastValidator{min: 10},
+						},
+					},
+					"vdev_sync_write_max_active": schema.Int64Attribute{
+						MarkdownDescription: "Maximum number of synchronous writes that ZFS issues to each drive at once. Must be at least `10`. Uses the ZFS default when unset. Removing it only takes effect on the next boot.",
+						Optional:            true,
+						Validators: []validator.Int64{
+							int64AtLeastValidator{min: 10},
+						},
+					},
 				},
 			},
 			"clock_source": schema.StringAttribute{
@@ -313,6 +359,7 @@ func (m *systemKernelModel) toAPI(ctx context.Context, diags *diag.Diagnostics) 
 
 	if m.Memory != nil {
 		cfg.Memory = &osapi.SystemKernelConfigMemory{
+			GPUMemoryLimit:       m.Memory.GPUMemoryLimit.ValueString(),
 			NUMABalancing:        m.Memory.NUMABalancing.ValueString(),
 			PersistentHugepages:  int(m.Memory.PersistentHugepages.ValueInt64()),
 			TransparentHugepages: m.Memory.TransparentHugepages.ValueString(),
@@ -353,7 +400,11 @@ func (m *systemKernelModel) toAPI(ctx context.Context, diags *diag.Diagnostics) 
 
 	if m.ZFS != nil {
 		cfg.ZFS = &osapi.SystemKernelConfigZFS{
-			ARCMaxSize: m.ZFS.ARCMaxSize.ValueString(),
+			ARCMaxSize:              m.ZFS.ARCMaxSize.ValueString(),
+			VdevAsyncReadMaxActive:  int(m.ZFS.VdevAsyncReadMaxActive.ValueInt64()),
+			VdevAsyncWriteMaxActive: int(m.ZFS.VdevAsyncWriteMaxActive.ValueInt64()),
+			VdevSyncReadMaxActive:   int(m.ZFS.VdevSyncReadMaxActive.ValueInt64()),
+			VdevSyncWriteMaxActive:  int(m.ZFS.VdevSyncWriteMaxActive.ValueInt64()),
 		}
 	}
 
@@ -401,6 +452,7 @@ func (r *systemKernelResource) readIntoModel(ctx context.Context, model *systemK
 	if res.Config.Memory != nil {
 		prev := model.Memory
 		model.Memory = &systemKernelMemory{
+			GPUMemoryLimit:       stringValueOrNull(res.Config.Memory.GPUMemoryLimit, prev == nil || prev.GPUMemoryLimit.IsNull()),
 			NUMABalancing:        stringValueOrNull(res.Config.Memory.NUMABalancing, prev == nil || prev.NUMABalancing.IsNull()),
 			PersistentHugepages:  intValueOrNull(res.Config.Memory.PersistentHugepages, prev == nil || prev.PersistentHugepages.IsNull()),
 			TransparentHugepages: stringValueOrNull(res.Config.Memory.TransparentHugepages, prev == nil || prev.TransparentHugepages.IsNull()),
@@ -454,9 +506,13 @@ func (r *systemKernelResource) readIntoModel(ctx context.Context, model *systemK
 	}
 
 	if res.Config.ZFS != nil {
-		wasArcNull := model.ZFS == nil || model.ZFS.ARCMaxSize.IsNull()
+		prev := model.ZFS
 		model.ZFS = &systemKernelZFS{
-			ARCMaxSize: stringValueOrNull(res.Config.ZFS.ARCMaxSize, wasArcNull),
+			ARCMaxSize:              stringValueOrNull(res.Config.ZFS.ARCMaxSize, prev == nil || prev.ARCMaxSize.IsNull()),
+			VdevAsyncReadMaxActive:  intValueOrNull(res.Config.ZFS.VdevAsyncReadMaxActive, prev == nil || prev.VdevAsyncReadMaxActive.IsNull()),
+			VdevAsyncWriteMaxActive: intValueOrNull(res.Config.ZFS.VdevAsyncWriteMaxActive, prev == nil || prev.VdevAsyncWriteMaxActive.IsNull()),
+			VdevSyncReadMaxActive:   intValueOrNull(res.Config.ZFS.VdevSyncReadMaxActive, prev == nil || prev.VdevSyncReadMaxActive.IsNull()),
+			VdevSyncWriteMaxActive:  intValueOrNull(res.Config.ZFS.VdevSyncWriteMaxActive, prev == nil || prev.VdevSyncWriteMaxActive.IsNull()),
 		}
 	} else {
 		model.ZFS = nil

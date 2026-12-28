@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/lxc/incus/v7/shared/units"
 
 	"github.com/reta-ygs/terraform-provider-incusos/internal/client"
 )
@@ -372,6 +373,46 @@ func (v stringNonEmptyValidator) ValidateString(_ context.Context, req validator
 			req.Path,
 			"Invalid Attribute Value",
 			fmt.Sprintf("Attribute %s must not be empty or whitespace", req.Path),
+		)
+	}
+}
+
+type stringByteSizeValidator struct{}
+
+func (v stringByteSizeValidator) Description(_ context.Context) string {
+	return `value must be a non-negative byte size string (e.g., "8GiB", "0") or empty`
+}
+
+func (v stringByteSizeValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v stringByteSizeValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	raw := req.ConfigValue.ValueString()
+	if raw == "" {
+		return
+	}
+
+	size, err := units.ParseByteSizeString(raw)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Byte Size",
+			fmt.Sprintf(`Attribute %s must be a non-negative byte size string (e.g., "8GiB", "0"), got %q: %s`, req.Path, raw, err),
+		)
+
+		return
+	}
+
+	if size < 0 {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Byte Size",
+			fmt.Sprintf(`Attribute %s must be a non-negative byte size string (e.g., "8GiB", "0"), got: %q`, req.Path, raw),
 		)
 	}
 }

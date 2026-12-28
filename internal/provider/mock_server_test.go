@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	osapi "github.com/lxc/incus-os/incus-osd/api"
+	"github.com/lxc/incus/v7/shared/units"
 )
 
 type mockIncusOSServer struct {
@@ -492,6 +494,46 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var req osapi.SystemKernel
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Config.Memory != nil && req.Config.Memory.GPUMemoryLimit != "" {
+			size, err := units.ParseByteSizeString(req.Config.Memory.GPUMemoryLimit)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if size < 0 {
+				writeError(w, http.StatusBadRequest, "GPU memory limit cannot be negative")
+				return
+			}
+		}
+		if req.Config.ZFS != nil {
+			if req.Config.ZFS.ARCMaxSize != "" {
+				size, err := units.ParseByteSizeString(req.Config.ZFS.ARCMaxSize)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				if size < 0 {
+					writeError(w, http.StatusBadRequest, "ZFS ARC max size cannot be negative")
+					return
+				}
+			}
+			queueLimits := []struct {
+				name    string
+				value   int
+				minimum int
+			}{
+				{"vdev_async_read_max_active", req.Config.ZFS.VdevAsyncReadMaxActive, 1},
+				{"vdev_async_write_max_active", req.Config.ZFS.VdevAsyncWriteMaxActive, 2},
+				{"vdev_sync_read_max_active", req.Config.ZFS.VdevSyncReadMaxActive, 10},
+				{"vdev_sync_write_max_active", req.Config.ZFS.VdevSyncWriteMaxActive, 10},
+			}
+			for _, limit := range queueLimits {
+				if limit.value != 0 && limit.value < limit.minimum {
+					writeError(w, http.StatusBadRequest, fmt.Sprintf("ZFS %s cannot be lower than %d", limit.name, limit.minimum))
+					return
+				}
+			}
+		}
 		m.kernel.Config = req.Config
 		if m.kernel.State.Memory == nil {
 			m.kernel.State.Memory = &osapi.SystemKernelStateMemory{}

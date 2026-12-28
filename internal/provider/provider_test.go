@@ -1979,6 +1979,182 @@ resource "incusos_system_kernel" "this" {
 	})
 }
 
+func TestAccSystemKernelZFSQueueLimitsAndGPUMemoryLimit(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "96GiB"
+  }
+  zfs = {
+    arc_max_size                = "16GiB"
+    vdev_async_read_max_active  = 4
+    vdev_async_write_max_active = 12
+    vdev_sync_read_max_active   = 16
+    vdev_sync_write_max_active  = 20
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.gpu_memory_limit", "96GiB"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "memory.numa_balancing"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.arc_max_size", "16GiB"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_read_max_active", "4"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_write_max_active", "12"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_read_max_active", "16"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_write_max_active", "20"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_kernel.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "0"
+  }
+  zfs = {
+    arc_max_size                = "0"
+    vdev_async_read_max_active  = 1
+    vdev_async_write_max_active = 2
+    vdev_sync_read_max_active   = 10
+    vdev_sync_write_max_active  = 10
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.gpu_memory_limit", "0"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.arc_max_size", "0"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_read_max_active", "1"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_write_max_active", "2"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_read_max_active", "10"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_write_max_active", "10"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_kernel.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    arc_max_size = "8GiB"
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "memory"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.arc_max_size", "8GiB"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_read_max_active"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_write_max_active"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_read_max_active"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_write_max_active"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemKernelZFSQueueLimitsAndGPUMemoryLimitInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "invalid"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`non-negative byte size`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "-1GiB"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`non-negative byte size`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    arc_max_size = "not-a-size"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`non-negative byte size`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_async_read_max_active = 0
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be at least 1`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_async_write_max_active = 1
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be at least 2`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_sync_read_max_active = 9
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be at least 10`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_sync_write_max_active = 9
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be at least 10`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_sync_write_max_active = -5
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be at least 10`),
+			},
+		},
+	})
+}
+
 func TestAccSystemNetworkEthernetCoalesce(t *testing.T) {
 	mock := newMockIncusOSServer(t)
 
