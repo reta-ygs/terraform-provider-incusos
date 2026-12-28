@@ -5,6 +5,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -13,9 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	osapi "github.com/lxc/incus-os/incus-osd/api"
 	"golang.org/x/crypto/ssh"
 )
@@ -1976,6 +1981,458 @@ resource "incusos_system_kernel" "this" {
 				ExpectError: regexp.MustCompile(`must be one of \[always,\s+madvise,\s+never\]`),
 			},
 		},
+	})
+}
+
+func TestAccSystemKernelZFSQueueLimitsAndGPUMemoryLimit(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "96GiB"
+  }
+  zfs = {
+    arc_max_size                = "16GiB"
+    vdev_async_read_max_active  = 4
+    vdev_async_write_max_active = 12
+    vdev_sync_read_max_active   = 16
+    vdev_sync_write_max_active  = 20
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.gpu_memory_limit", "96GiB"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "memory.numa_balancing"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.arc_max_size", "16GiB"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_read_max_active", "4"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_write_max_active", "12"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_read_max_active", "16"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_write_max_active", "20"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_kernel.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "0"
+  }
+  zfs = {
+    arc_max_size                = "0"
+    vdev_async_read_max_active  = 1
+    vdev_async_write_max_active = 2
+    vdev_sync_read_max_active   = 10
+    vdev_sync_write_max_active  = 10
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.gpu_memory_limit", "0"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.arc_max_size", "0"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_read_max_active", "1"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_write_max_active", "2"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_read_max_active", "10"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_write_max_active", "10"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_kernel.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    arc_max_size = "8GiB"
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "memory"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.arc_max_size", "8GiB"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_read_max_active"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_write_max_active"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_read_max_active"),
+					resource.TestCheckNoResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_write_max_active"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccSystemKernelZFSQueueLimitsAndGPUMemoryLimitInvalid(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "invalid"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`non-negative byte size`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "-1GiB"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`non-negative byte size`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    arc_max_size = "not-a-size"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`non-negative byte size`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_async_read_max_active = 0
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 1 and 2147483647`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_async_write_max_active = 1
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 2 and 2147483647`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_sync_read_max_active = 9
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 10 and 2147483647`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_sync_write_max_active = 9
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 10 and 2147483647`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_sync_write_max_active = -5
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 10 and 2147483647`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_async_read_max_active = 4294967300
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 1 and 2147483647`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_async_write_max_active = 2147483648
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 2 and 2147483647`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_sync_read_max_active = 4294967296
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 10 and 2147483647`),
+			},
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_sync_write_max_active = 2147483648
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 10 and 2147483647`),
+			},
+		},
+	})
+
+	mock.mu.Lock()
+	putCount := mock.kernelPutCount
+	mock.mu.Unlock()
+	if putCount != 0 {
+		t.Fatalf("expected invalid kernel configs to be rejected before PUT, got %d PUT calls", putCount)
+	}
+}
+
+func TestSystemKernelZFSQueueLimitsToAPI32BitSafe(t *testing.T) {
+	model := systemKernelModel{
+		BlacklistModules: types.ListNull(types.StringType),
+		ZFS: &systemKernelZFS{
+			ARCMaxSize:              types.StringValue("8GiB"),
+			VdevAsyncReadMaxActive:  types.Int64Value(math.MaxInt32),
+			VdevAsyncWriteMaxActive: types.Int64Value(math.MaxInt32),
+			VdevSyncReadMaxActive:   types.Int64Value(math.MaxInt32),
+			VdevSyncWriteMaxActive:  types.Int64Value(math.MaxInt32),
+		},
+	}
+
+	var diags diag.Diagnostics
+	payload := model.toAPI(context.Background(), &diags)
+	if diags.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	if payload.Config.ZFS == nil {
+		t.Fatal("expected ZFS config in payload")
+	}
+	if payload.Config.ZFS.VdevAsyncReadMaxActive != math.MaxInt32 ||
+		payload.Config.ZFS.VdevAsyncWriteMaxActive != math.MaxInt32 ||
+		payload.Config.ZFS.VdevSyncReadMaxActive != math.MaxInt32 ||
+		payload.Config.ZFS.VdevSyncWriteMaxActive != math.MaxInt32 {
+		t.Fatalf("expected all ZFS queue depth limits to preserve %d, got %+v", math.MaxInt32, *payload.Config.ZFS)
+	}
+}
+
+func TestAccSystemKernelZFSQueueLimitsUpperBound(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  zfs = {
+    vdev_async_read_max_active  = 2147483647
+    vdev_async_write_max_active = 2147483647
+    vdev_sync_read_max_active   = 2147483647
+    vdev_sync_write_max_active  = 2147483647
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_read_max_active", "2147483647"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_async_write_max_active", "2147483647"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_read_max_active", "2147483647"),
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.vdev_sync_write_max_active", "2147483647"),
+				),
+			},
+			{
+				ResourceName:      "incusos_system_kernel.this",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func TestAccSystemKernelGPUMemoryLimitPageAndRAMSemantics(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	mock.mu.Lock()
+	mock.kernelPageSize = 4096
+	mock.kernelTotalRAM = 128 * 1024 * 1024 * 1024 // 128GiB
+	mock.mu.Unlock()
+
+	checkMockGPUPages := func(wantPages int64, wantRemoved bool) resource.TestCheckFunc {
+		return func(_ *terraform.State) error {
+			mock.mu.Lock()
+			defer mock.mu.Unlock()
+			if mock.kernelGPUMemoryPages != wantPages {
+				return fmt.Errorf("expected mock GPU memory pages %d, got %d", wantPages, mock.kernelGPUMemoryPages)
+			}
+			if mock.kernelGPUMemoryConfRemoved != wantRemoved {
+				return fmt.Errorf("expected mock GPU memory conf removed=%v, got %v", wantRemoved, mock.kernelGPUMemoryConfRemoved)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				// Sub-page value ("1B") truncates to 0 pages and removes the modprobe override (kernel default).
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "1B"
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.gpu_memory_limit", "1B"),
+					checkMockGPUPages(0, true),
+				),
+			},
+			{
+				// Exact single host page ("4KiB") produces 1 page and writes the modprobe override.
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "4KiB"
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.gpu_memory_limit", "4KiB"),
+					checkMockGPUPages(1, false),
+				),
+			},
+			{
+				// "0" resets to 0 pages and removes the modprobe override.
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "0"
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.gpu_memory_limit", "0"),
+					checkMockGPUPages(0, true),
+				),
+			},
+			{
+				// Empty string resets to 0 pages and removes the modprobe override.
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = ""
+  }
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.gpu_memory_limit", ""),
+					checkMockGPUPages(0, true),
+				),
+			},
+			{
+				// Value exceeding host physical RAM is rejected by the server.
+				Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    gpu_memory_limit = "256GiB"
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`GPU memory limit cannot exceed the\s+system memory`),
+			},
+		},
+	})
+}
+
+func TestAccSystemKernelLegacyServerCompatibility(t *testing.T) {
+	t.Run("existing attributes succeed and update with unsupported new attribute fails with diagnostic", func(t *testing.T) {
+		mock := newMockIncusOSServer(t)
+		mock.mu.Lock()
+		mock.legacyKernelAPI = true
+		mock.mu.Unlock()
+
+		resource.UnitTest(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+			Steps: []resource.TestStep{
+				{
+					Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    numa_balancing = "disabled"
+  }
+  zfs = {
+    arc_max_size = "8GiB"
+  }
+}
+`,
+					Check: resource.ComposeAggregateTestCheckFunc(
+						resource.TestCheckResourceAttr("incusos_system_kernel.this", "memory.numa_balancing", "disabled"),
+						resource.TestCheckResourceAttr("incusos_system_kernel.this", "zfs.arc_max_size", "8GiB"),
+					),
+				},
+				{
+					Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    numa_balancing = "disabled"
+  }
+  zfs = {
+    arc_max_size               = "16GiB"
+    vdev_async_read_max_active = 4
+  }
+}
+`,
+					ExpectError: regexp.MustCompile(`Unsupported System Kernel Attribute[\s\S]*zfs\.vdev_async_read_max_active`),
+				},
+			},
+		})
+	})
+
+	t.Run("create with mixed existing and unsupported new attributes returns diagnostics", func(t *testing.T) {
+		mock := newMockIncusOSServer(t)
+		mock.mu.Lock()
+		mock.legacyKernelAPI = true
+		mock.mu.Unlock()
+
+		resource.UnitTest(t, resource.TestCase{
+			ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+			Steps: []resource.TestStep{
+				{
+					Config: mock.providerBlock() + `
+resource "incusos_system_kernel" "this" {
+  memory = {
+    numa_balancing   = "disabled"
+    gpu_memory_limit = "96GiB"
+  }
+  zfs = {
+    arc_max_size               = "8GiB"
+    vdev_sync_write_max_active = 16
+  }
+}
+`,
+					ExpectError: regexp.MustCompile(`Unsupported System Kernel Attribute[\s\S]*memory\.gpu_memory_limit`),
+				},
+			},
+		})
 	})
 }
 

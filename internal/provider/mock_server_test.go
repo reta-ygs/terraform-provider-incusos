@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	osapi "github.com/lxc/incus-os/incus-osd/api"
+	"github.com/lxc/incus/v7/shared/units"
 )
 
 type mockIncusOSServer struct {
@@ -37,6 +39,12 @@ type mockIncusOSServer struct {
 	lastNetworkConfirmationTimeout string
 	storage                        osapi.SystemStorage
 	kernel                         osapi.SystemKernel
+	legacyKernelAPI                bool
+	kernelPutCount                 int
+	kernelPageSize                 int64
+	kernelTotalRAM                 int64
+	kernelGPUMemoryPages           int64
+	kernelGPUMemoryConfRemoved     bool
 	logging                        osapi.SystemLogging
 	power                          osapi.SystemPower
 	provider                       osapi.SystemProvider
@@ -171,6 +179,8 @@ func newMockIncusOSServer(t *testing.T) *mockIncusOSServer {
 				},
 			},
 		},
+		kernelPageSize: 4096,
+		kernelTotalRAM: 128 * 1024 * 1024 * 1024,
 		power: osapi.SystemPower{
 			State: osapi.SystemPowerState{
 				CPU: osapi.SystemPowerStateCPU{
@@ -492,6 +502,80 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var req osapi.SystemKernel
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		m.kernelPutCount++
+		if m.legacyKernelAPI {
+			// Emulate pre-PR#1599/1601 incus-osd which silently ignores unknown JSON fields.
+			if req.Config.Memory != nil {
+				req.Config.Memory.GPUMemoryLimit = ""
+			}
+			if req.Config.ZFS != nil {
+				req.Config.ZFS.VdevAsyncReadMaxActive = 0
+				req.Config.ZFS.VdevAsyncWriteMaxActive = 0
+				req.Config.ZFS.VdevSyncReadMaxActive = 0
+				req.Config.ZFS.VdevSyncWriteMaxActive = 0
+			}
+		} else {
+			gpuLimit := ""
+			if req.Config.Memory != nil {
+				gpuLimit = req.Config.Memory.GPUMemoryLimit
+			}
+			if gpuLimit == "" {
+				m.kernelGPUMemoryPages = 0
+				m.kernelGPUMemoryConfRemoved = true
+			} else {
+				size, err := units.ParseByteSizeString(gpuLimit)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				if size < 0 {
+					writeError(w, http.StatusInternalServerError, "GPU memory limit cannot be negative")
+					return
+				}
+				if m.kernelTotalRAM > 0 && size > m.kernelTotalRAM {
+					writeError(w, http.StatusInternalServerError, "GPU memory limit cannot exceed the system memory")
+					return
+				}
+				pageSize := m.kernelPageSize
+				if pageSize <= 0 {
+					pageSize = 4096
+				}
+				pages := size / pageSize
+				m.kernelGPUMemoryPages = pages
+				m.kernelGPUMemoryConfRemoved = pages == 0
+			}
+		}
+		if req.Config.ZFS != nil {
+			if req.Config.ZFS.ARCMaxSize != "" {
+				size, err := units.ParseByteSizeString(req.Config.ZFS.ARCMaxSize)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				if size < 0 {
+					writeError(w, http.StatusInternalServerError, "ZFS ARC max size cannot be negative")
+					return
+				}
+			}
+			if !m.legacyKernelAPI {
+				queueLimits := []struct {
+					name    string
+					value   int
+					minimum int
+				}{
+					{"vdev_async_read_max_active", req.Config.ZFS.VdevAsyncReadMaxActive, 1},
+					{"vdev_async_write_max_active", req.Config.ZFS.VdevAsyncWriteMaxActive, 2},
+					{"vdev_sync_read_max_active", req.Config.ZFS.VdevSyncReadMaxActive, 10},
+					{"vdev_sync_write_max_active", req.Config.ZFS.VdevSyncWriteMaxActive, 10},
+				}
+				for _, limit := range queueLimits {
+					if limit.value != 0 && limit.value < limit.minimum {
+						writeError(w, http.StatusInternalServerError, fmt.Sprintf("ZFS %s cannot be lower than %d", limit.name, limit.minimum))
+						return
+					}
+				}
+			}
+		}
 		m.kernel.Config = req.Config
 		if m.kernel.State.Memory == nil {
 			m.kernel.State.Memory = &osapi.SystemKernelStateMemory{}

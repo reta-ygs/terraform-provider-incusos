@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"math"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -50,6 +52,7 @@ type systemKernelCPU struct {
 }
 
 type systemKernelMemory struct {
+	GPUMemoryLimit       types.String `tfsdk:"gpu_memory_limit"`
 	NUMABalancing        types.String `tfsdk:"numa_balancing"`
 	PersistentHugepages  types.Int64  `tfsdk:"persistent_hugepages"`
 	TransparentHugepages types.String `tfsdk:"transparent_hugepages"`
@@ -82,7 +85,11 @@ type systemKernelPCISRIOV struct {
 }
 
 type systemKernelZFS struct {
-	ARCMaxSize types.String `tfsdk:"arc_max_size"`
+	ARCMaxSize              types.String `tfsdk:"arc_max_size"`
+	VdevAsyncReadMaxActive  types.Int64  `tfsdk:"vdev_async_read_max_active"`
+	VdevAsyncWriteMaxActive types.Int64  `tfsdk:"vdev_async_write_max_active"`
+	VdevSyncReadMaxActive   types.Int64  `tfsdk:"vdev_sync_read_max_active"`
+	VdevSyncWriteMaxActive  types.Int64  `tfsdk:"vdev_sync_write_max_active"`
 }
 
 func NewSystemKernelResource() resource.Resource {
@@ -133,6 +140,13 @@ func (r *systemKernelResource) Schema(_ context.Context, _ resource.SchemaReques
 				MarkdownDescription: "Memory-specific kernel configuration.",
 				Optional:            true,
 				Attributes: map[string]schema.Attribute{
+					"gpu_memory_limit": schema.StringAttribute{
+						MarkdownDescription: "Maximum amount of system memory that GPU drivers may allocate, as a human-readable byte size string (e.g., `96GiB`), up to the host's physical RAM. IncusOS rounds the value down to a whole number of host memory pages; values smaller than one host page, `0`, or unset/empty use the kernel default (half of system memory). Requires a reboot to take effect and an IncusOS host version that supports `gpu_memory_limit`.",
+						Optional:            true,
+						Validators: []validator.String{
+							stringByteSizeValidator{},
+						},
+					},
 					"numa_balancing": schema.StringAttribute{
 						MarkdownDescription: "Automatic NUMA balancing mode (`enabled` or `disabled`). Uses the kernel default when unset.",
 						Optional:            true,
@@ -192,7 +206,41 @@ func (r *systemKernelResource) Schema(_ context.Context, _ resource.SchemaReques
 				MarkdownDescription: "ZFS kernel module configuration.",
 				Optional:            true,
 				Attributes: map[string]schema.Attribute{
-					"arc_max_size": schema.StringAttribute{Optional: true},
+					"arc_max_size": schema.StringAttribute{
+						MarkdownDescription: "Maximum size of the ZFS ARC, as a human-readable byte size string (e.g., `8GiB`). Uses the ZFS default when unset or `0`. Clearing it or setting it to `0` only takes effect on the next boot.",
+						Optional:            true,
+						Validators: []validator.String{
+							stringByteSizeValidator{},
+						},
+					},
+					"vdev_async_read_max_active": schema.Int64Attribute{
+						MarkdownDescription: "Maximum number of asynchronous reads (such as read-ahead) that ZFS issues to each drive at once. Must be between `1` and `2147483647`. Uses the ZFS default when unset. Removing it only takes effect on the next boot. Requires an IncusOS host version that supports ZFS vdev queue depth limits.",
+						Optional:            true,
+						Validators: []validator.Int64{
+							int64BetweenValidator{min: 1, max: math.MaxInt32},
+						},
+					},
+					"vdev_async_write_max_active": schema.Int64Attribute{
+						MarkdownDescription: "Maximum number of asynchronous writes (such as buffered writes) that ZFS issues to each drive at once. Must be between `2` and `2147483647`. Uses the ZFS default when unset. Removing it only takes effect on the next boot. Requires an IncusOS host version that supports ZFS vdev queue depth limits.",
+						Optional:            true,
+						Validators: []validator.Int64{
+							int64BetweenValidator{min: 2, max: math.MaxInt32},
+						},
+					},
+					"vdev_sync_read_max_active": schema.Int64Attribute{
+						MarkdownDescription: "Maximum number of synchronous reads that ZFS issues to each drive at once. Must be between `10` and `2147483647`. Uses the ZFS default when unset. Removing it only takes effect on the next boot. Requires an IncusOS host version that supports ZFS vdev queue depth limits.",
+						Optional:            true,
+						Validators: []validator.Int64{
+							int64BetweenValidator{min: 10, max: math.MaxInt32},
+						},
+					},
+					"vdev_sync_write_max_active": schema.Int64Attribute{
+						MarkdownDescription: "Maximum number of synchronous writes that ZFS issues to each drive at once. Must be between `10` and `2147483647`. Uses the ZFS default when unset. Removing it only takes effect on the next boot. Requires an IncusOS host version that supports ZFS vdev queue depth limits.",
+						Optional:            true,
+						Validators: []validator.Int64{
+							int64BetweenValidator{min: 10, max: math.MaxInt32},
+						},
+					},
 				},
 			},
 			"clock_source": schema.StringAttribute{
@@ -233,7 +281,19 @@ func (r *systemKernelResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
-	r.readIntoModel(ctx, &plan, &resp.Diagnostics)
+	res, err := r.client.GetSystemKernel(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read system kernel", err.Error())
+
+		return
+	}
+
+	validateAppliedKernelConfig(&plan, res, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	applyKernelToModel(ctx, res, &plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -248,7 +308,14 @@ func (r *systemKernelResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 
-	r.readIntoModel(ctx, &state, &resp.Diagnostics)
+	res, err := r.client.GetSystemKernel(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read system kernel", err.Error())
+
+		return
+	}
+
+	applyKernelToModel(ctx, res, &state, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -274,7 +341,19 @@ func (r *systemKernelResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	r.readIntoModel(ctx, &plan, &resp.Diagnostics)
+	res, err := r.client.GetSystemKernel(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read system kernel", err.Error())
+
+		return
+	}
+
+	validateAppliedKernelConfig(&plan, res, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	applyKernelToModel(ctx, res, &plan, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -313,6 +392,7 @@ func (m *systemKernelModel) toAPI(ctx context.Context, diags *diag.Diagnostics) 
 
 	if m.Memory != nil {
 		cfg.Memory = &osapi.SystemKernelConfigMemory{
+			GPUMemoryLimit:       m.Memory.GPUMemoryLimit.ValueString(),
 			NUMABalancing:        m.Memory.NUMABalancing.ValueString(),
 			PersistentHugepages:  int(m.Memory.PersistentHugepages.ValueInt64()),
 			TransparentHugepages: m.Memory.TransparentHugepages.ValueString(),
@@ -353,21 +433,58 @@ func (m *systemKernelModel) toAPI(ctx context.Context, diags *diag.Diagnostics) 
 
 	if m.ZFS != nil {
 		cfg.ZFS = &osapi.SystemKernelConfigZFS{
-			ARCMaxSize: m.ZFS.ARCMaxSize.ValueString(),
+			ARCMaxSize:              m.ZFS.ARCMaxSize.ValueString(),
+			VdevAsyncReadMaxActive:  int(m.ZFS.VdevAsyncReadMaxActive.ValueInt64()),
+			VdevAsyncWriteMaxActive: int(m.ZFS.VdevAsyncWriteMaxActive.ValueInt64()),
+			VdevSyncReadMaxActive:   int(m.ZFS.VdevSyncReadMaxActive.ValueInt64()),
+			VdevSyncWriteMaxActive:  int(m.ZFS.VdevSyncWriteMaxActive.ValueInt64()),
 		}
 	}
 
 	return osapi.SystemKernel{Config: cfg}
 }
 
-func (r *systemKernelResource) readIntoModel(ctx context.Context, model *systemKernelModel, diags *diag.Diagnostics) {
-	res, err := r.client.GetSystemKernel(ctx)
-	if err != nil {
-		diags.AddError("Failed to read system kernel", err.Error())
-
-		return
+func validateAppliedKernelConfig(plan *systemKernelModel, res *osapi.SystemKernel, diags *diag.Diagnostics) {
+	if plan.Memory != nil && !plan.Memory.GPUMemoryLimit.IsNull() && !plan.Memory.GPUMemoryLimit.IsUnknown() && plan.Memory.GPUMemoryLimit.ValueString() != "" {
+		if res.Config.Memory == nil || res.Config.Memory.GPUMemoryLimit == "" {
+			diags.AddAttributeError(
+				path.Root("memory").AtName("gpu_memory_limit"),
+				"Unsupported System Kernel Attribute",
+				"The IncusOS server did not persist `memory.gpu_memory_limit` after updating `/1.0/system/kernel` (other configured kernel settings may have been applied). Verify that the target IncusOS host supports `memory.gpu_memory_limit`, or remove this attribute from your configuration.",
+			)
+		}
 	}
 
+	if plan.ZFS != nil {
+		var actualZFS osapi.SystemKernelConfigZFS
+		if res.Config.ZFS != nil {
+			actualZFS = *res.Config.ZFS
+		}
+
+		zfsChecks := []struct {
+			attr    string
+			planned types.Int64
+			actual  int
+		}{
+			{"vdev_async_read_max_active", plan.ZFS.VdevAsyncReadMaxActive, actualZFS.VdevAsyncReadMaxActive},
+			{"vdev_async_write_max_active", plan.ZFS.VdevAsyncWriteMaxActive, actualZFS.VdevAsyncWriteMaxActive},
+			{"vdev_sync_read_max_active", plan.ZFS.VdevSyncReadMaxActive, actualZFS.VdevSyncReadMaxActive},
+			{"vdev_sync_write_max_active", plan.ZFS.VdevSyncWriteMaxActive, actualZFS.VdevSyncWriteMaxActive},
+		}
+
+		for _, check := range zfsChecks {
+			if !check.planned.IsNull() && !check.planned.IsUnknown() && check.planned.ValueInt64() > 0 && check.actual == 0 {
+				diags.AddAttributeError(
+					path.Root("zfs").AtName(check.attr),
+					"Unsupported System Kernel Attribute",
+					fmt.Sprintf("The IncusOS server did not persist `zfs.%s` after updating `/1.0/system/kernel` (other configured kernel settings may have been applied). Verify that the target IncusOS host supports ZFS vdev queue depth limits, or remove this attribute from your configuration.", check.attr),
+				)
+			}
+		}
+	}
+}
+
+func applyKernelToModel(ctx context.Context, res *osapi.SystemKernel, model *systemKernelModel, diags *diag.Diagnostics) {
 	model.ID = types.StringValue("system-kernel")
 	model.BlacklistModules = stringSliceToList(ctx, res.Config.BlacklistModules, model.BlacklistModules.IsNull(), diags)
 
@@ -401,6 +518,7 @@ func (r *systemKernelResource) readIntoModel(ctx context.Context, model *systemK
 	if res.Config.Memory != nil {
 		prev := model.Memory
 		model.Memory = &systemKernelMemory{
+			GPUMemoryLimit:       stringValueOrNull(res.Config.Memory.GPUMemoryLimit, prev == nil || prev.GPUMemoryLimit.IsNull()),
 			NUMABalancing:        stringValueOrNull(res.Config.Memory.NUMABalancing, prev == nil || prev.NUMABalancing.IsNull()),
 			PersistentHugepages:  intValueOrNull(res.Config.Memory.PersistentHugepages, prev == nil || prev.PersistentHugepages.IsNull()),
 			TransparentHugepages: stringValueOrNull(res.Config.Memory.TransparentHugepages, prev == nil || prev.TransparentHugepages.IsNull()),
@@ -454,9 +572,13 @@ func (r *systemKernelResource) readIntoModel(ctx context.Context, model *systemK
 	}
 
 	if res.Config.ZFS != nil {
-		wasArcNull := model.ZFS == nil || model.ZFS.ARCMaxSize.IsNull()
+		prev := model.ZFS
 		model.ZFS = &systemKernelZFS{
-			ARCMaxSize: stringValueOrNull(res.Config.ZFS.ARCMaxSize, wasArcNull),
+			ARCMaxSize:              stringValueOrNull(res.Config.ZFS.ARCMaxSize, prev == nil || prev.ARCMaxSize.IsNull()),
+			VdevAsyncReadMaxActive:  intValueOrNull(res.Config.ZFS.VdevAsyncReadMaxActive, prev == nil || prev.VdevAsyncReadMaxActive.IsNull()),
+			VdevAsyncWriteMaxActive: intValueOrNull(res.Config.ZFS.VdevAsyncWriteMaxActive, prev == nil || prev.VdevAsyncWriteMaxActive.IsNull()),
+			VdevSyncReadMaxActive:   intValueOrNull(res.Config.ZFS.VdevSyncReadMaxActive, prev == nil || prev.VdevSyncReadMaxActive.IsNull()),
+			VdevSyncWriteMaxActive:  intValueOrNull(res.Config.ZFS.VdevSyncWriteMaxActive, prev == nil || prev.VdevSyncWriteMaxActive.IsNull()),
 		}
 	} else {
 		model.ZFS = nil
