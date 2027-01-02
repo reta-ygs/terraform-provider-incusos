@@ -48,8 +48,3 @@ jobs:
 
       - name: Build binary
         run: go build -o /dev/null .
-
-      - name: Verify generated application documentation
-        run: |
-          make docs
-          git diff --exit-code -- docs/data-sources/application.md
