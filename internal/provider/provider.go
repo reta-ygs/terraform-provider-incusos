@@ -380,8 +380,8 @@ func resolveIncusRemote(ctx context.Context, configDir, remoteName string, allow
 		addr = rem.Addrs[0]
 	}
 
-	if !strings.HasPrefix(addr, "https://") && !strings.HasPrefix(addr, "http://") {
-		return nil, fmt.Errorf("incus remote %q has non-HTTPS address %q; IncusOS requires an HTTPS remote", remoteName, addr)
+	if !strings.HasPrefix(addr, "https://") {
+		return nil, fmt.Errorf("incus remote %q has a non-HTTPS address; IncusOS requires an HTTPS remote", remoteName)
 	}
 
 	if allowKeepAlive && rem.KeepAlive > 0 {

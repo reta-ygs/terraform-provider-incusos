@@ -27,6 +27,8 @@ import (
 type Config struct {
 	// Address is the base HTTPS URL of the IncusOS host (e.g., https://192.0.2.10:8443).
 	Address string
+	// AllowInsecureHTTPForTesting permits plaintext connections to HTTP test servers.
+	AllowInsecureHTTPForTesting bool
 	// UnixSocket is an optional path to a local Unix domain socket (e.g., an Incus keepalive proxy socket).
 	// When set, requests are sent over this Unix socket instead of connecting directly to Address.
 	UnixSocket string
@@ -195,8 +197,8 @@ func New(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("invalid address %q: %w", cfg.Address, err)
 	}
 
-	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return nil, fmt.Errorf("address scheme must be https (or http for local testing), got %q", parsed.Scheme)
+	if parsed.Scheme != "https" && !(parsed.Scheme == "http" && cfg.AllowInsecureHTTPForTesting) {
+		return nil, fmt.Errorf("address scheme must be https, got %q", parsed.Scheme)
 	}
 
 	tlsCfg, err := buildTLSConfig(cfg)
@@ -215,6 +217,17 @@ func New(cfg Config) (*Client, error) {
 		httpClient: &http.Client{
 			Transport: transport,
 			Timeout:   timeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				// A 307 or 308 can replay the request body over plaintext.
+				if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+					return errors.New("refusing redirect from HTTPS to a non-HTTPS address")
+				}
+				// Preserve net/http's default redirect limit.
+				if len(via) >= 10 {
+					return errors.New("stopped after 10 redirects")
+				}
+				return nil
+			},
 		},
 	}, nil
 }

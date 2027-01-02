@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -3295,4 +3296,21 @@ data "incusos_application" "empty" {
 			},
 		},
 	})
+}
+
+func TestResolveIncusRemoteRejectsHTTP(t *testing.T) {
+	dir := t.TempDir()
+	const config = `remotes:
+  node-01:
+    addr: http://127.0.0.1:8443
+    protocol: incus
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := resolveIncusRemote(t.Context(), dir, "node-01", false, false, false, false)
+	if err == nil || !strings.Contains(err.Error(), "requires an HTTPS remote") {
+		t.Fatalf("expected HTTPS requirement error, got %v", err)
+	}
 }

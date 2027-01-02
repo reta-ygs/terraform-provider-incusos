@@ -181,7 +181,7 @@ func TestApplicationCreateAndUpdateRejectIncusForNonIncusName(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c, err := client.New(client.Config{Address: srv.URL})
+	c, err := client.New(client.Config{Address: srv.URL, AllowInsecureHTTPForTesting: true})
 	if err != nil {
 		t.Fatalf("client.New: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestApplicationWaitForIncusConfig(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		c, err := client.New(client.Config{Address: srv.URL})
+		c, err := client.New(client.Config{Address: srv.URL, AllowInsecureHTTPForTesting: true})
 		if err != nil {
 			t.Fatalf("client.New: %v", err)
 		}
@@ -306,7 +306,7 @@ func TestApplicationWaitForIncusConfig(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		c, err := client.New(client.Config{Address: srv.URL})
+		c, err := client.New(client.Config{Address: srv.URL, AllowInsecureHTTPForTesting: true})
 		if err != nil {
 			t.Fatalf("client.New: %v", err)
 		}
