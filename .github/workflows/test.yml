@@ -48,3 +48,8 @@ jobs:
 
       - name: Build binary
         run: go build -o /dev/null .
+
+      - name: Verify storage pool documentation (temporary RETA-180 check)
+        run: |
+          make docs
+          git diff --exit-code -- docs/resources/system_storage_pool.md
