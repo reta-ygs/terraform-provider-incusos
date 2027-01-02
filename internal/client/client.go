@@ -197,7 +197,8 @@ func New(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("invalid address %q: %w", cfg.Address, err)
 	}
 
-	if parsed.Scheme != "https" && !(parsed.Scheme == "http" && cfg.AllowInsecureHTTPForTesting) {
+	testHTTP := parsed.Scheme == "http" && cfg.AllowInsecureHTTPForTesting
+	if parsed.Scheme != "https" && !testHTTP {
 		return nil, fmt.Errorf("address scheme must be https, got %q", parsed.Scheme)
 	}
 
