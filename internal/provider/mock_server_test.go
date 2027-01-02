@@ -320,6 +320,23 @@ provider "incusos" {
 `
 }
 
+// IncusOS matches devices by position within each vdev list (lxc/incus-os#1609).
+func poolDeviceMoved(old, next osapi.SystemStoragePool) bool {
+	moved := func(before, after []string) bool {
+		for i, device := range after {
+			if previous := slices.Index(before, device); previous >= 0 && previous != i {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	return moved(old.Devices, next.Devices) || moved(old.Cache, next.Cache) ||
+		moved(old.Log, next.Log) ||
+		(old.Special != nil && next.Special != nil && moved(old.Special.Devices, next.Special.Devices))
+}
+
 func writeSync(w http.ResponseWriter, metadata any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -423,9 +440,6 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var req osapi.SystemStorage
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		m.storage.Config.ScrubSchedule = req.Config.ScrubSchedule
-		m.storage.Config.TrimSchedule = req.Config.TrimSchedule
-		m.storage.Config.DeviceRules = req.Config.DeviceRules
 		for i := range req.Config.Pools {
 			req.Config.Pools[i].Managed = true
 			req.Config.Pools[i].State = "ONLINE"
@@ -435,10 +449,17 @@ func (m *mockIncusOSServer) handle(w http.ResponseWriter, r *http.Request) {
 			// Preserve existing volumes if updating pool
 			for _, old := range m.storage.Config.Pools {
 				if old.Name == req.Config.Pools[i].Name {
+					if poolDeviceMoved(old, req.Config.Pools[i]) {
+						writeError(w, http.StatusBadRequest, "existing device changed position")
+						return
+					}
 					req.Config.Pools[i].Volumes = old.Volumes
 				}
 			}
 		}
+		m.storage.Config.ScrubSchedule = req.Config.ScrubSchedule
+		m.storage.Config.TrimSchedule = req.Config.TrimSchedule
+		m.storage.Config.DeviceRules = req.Config.DeviceRules
 		m.storage.Config.Pools = req.Config.Pools
 		writeSync(w, map[string]any{})
 	case "/1.0/system/storage/:delete-pool":

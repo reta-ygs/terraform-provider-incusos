@@ -17,7 +17,7 @@ Manages an IncusOS local ZFS storage pool (`/1.0/system/storage` and `:delete-po
 
 ### Required
 
-- `devices` (List of String) List of device IDs (e.g., `/dev/disk/by-id/...`) forming the pool.
+- `devices` (List of String) List of device IDs (e.g., `/dev/disk/by-id/...`) forming the pool. Start from the current pool configuration. IncusOS rejects changes to existing device positions. Append new devices at the end and replace devices in place.
 - `name` (String) Storage pool name. Cannot be changed after creation.
 - `type` (String) ZFS pool topology (`zfs-raid0`, `zfs-raid1`, `zfs-raid10`, `zfs-raidz1`, `zfs-raidz2`, `zfs-raidz3`). Cannot be changed after creation.
 
@@ -25,8 +25,8 @@ Manages an IncusOS local ZFS storage pool (`/1.0/system/storage` and `:delete-po
 
 - `alignment` (Number) Sector alignment size in bytes (power of two, defaults to 4096). Can only be set on creation.
 - `allow_mixed_dev_sizes` (Boolean) Allow creating a pool with devices of different sizes.
-- `cache` (List of String) Optional list of cache (L2ARC) device IDs.
-- `log` (List of String) Optional list of log (SLOG) device IDs.
+- `cache` (List of String) Optional list of cache (L2ARC) device IDs. Start from the current pool configuration. IncusOS rejects changes to existing device positions. Append new devices at the end and replace devices in place.
+- `log` (List of String) Optional list of log (SLOG) device IDs. Start from the current pool configuration. IncusOS rejects changes to existing device positions. Append new devices at the end and replace devices in place.
 - `special` (Attributes) Optional ZFS special vdev configuration. (see [below for nested schema](#nestedatt--special))
 
 ### Read-Only
@@ -44,7 +44,7 @@ Manages an IncusOS local ZFS storage pool (`/1.0/system/storage` and `:delete-po
 
 Required:
 
-- `devices` (List of String) Physical devices for the special vdev.
+- `devices` (List of String) Physical devices for the special vdev. Start from the current pool configuration. IncusOS rejects changes to existing device positions. Append new devices at the end and replace devices in place.
 - `type` (String) Special vdev topology (`zfs-raid0`, `zfs-raid1`, etc.).
 
 Optional:

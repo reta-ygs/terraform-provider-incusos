@@ -421,6 +421,8 @@ func (r *systemStoragePoolResource) Metadata(_ context.Context, req resource.Met
 }
 
 func (r *systemStoragePoolResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	const deviceOrder = " Start from the current pool configuration. IncusOS rejects changes to existing device positions. Append new devices at the end and replace devices in place."
+
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages an IncusOS local ZFS storage pool (`/1.0/system/storage` and `:delete-pool`).",
 		Attributes: map[string]schema.Attribute{
@@ -456,17 +458,17 @@ func (r *systemStoragePoolResource) Schema(_ context.Context, _ resource.SchemaR
 				},
 			},
 			"devices": schema.ListAttribute{
-				MarkdownDescription: "List of device IDs (e.g., `/dev/disk/by-id/...`) forming the pool.",
+				MarkdownDescription: "List of device IDs (e.g., `/dev/disk/by-id/...`) forming the pool." + deviceOrder,
 				ElementType:         types.StringType,
 				Required:            true,
 			},
 			"cache": schema.ListAttribute{
-				MarkdownDescription: "Optional list of cache (L2ARC) device IDs.",
+				MarkdownDescription: "Optional list of cache (L2ARC) device IDs." + deviceOrder,
 				ElementType:         types.StringType,
 				Optional:            true,
 			},
 			"log": schema.ListAttribute{
-				MarkdownDescription: "Optional list of log (SLOG) device IDs.",
+				MarkdownDescription: "Optional list of log (SLOG) device IDs." + deviceOrder,
 				ElementType:         types.StringType,
 				Optional:            true,
 			},
@@ -483,7 +485,7 @@ func (r *systemStoragePoolResource) Schema(_ context.Context, _ resource.SchemaR
 						Optional:            true,
 					},
 					"devices": schema.ListAttribute{
-						MarkdownDescription: "Physical devices for the special vdev.",
+						MarkdownDescription: "Physical devices for the special vdev." + deviceOrder,
 						ElementType:         types.StringType,
 						Required:            true,
 					},

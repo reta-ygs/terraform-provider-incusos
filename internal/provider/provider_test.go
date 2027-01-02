@@ -268,6 +268,64 @@ resource "incusos_system_power" "this" {}
 	})
 }
 
+func TestAccStoragePoolDeviceOrder(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+	config := func(devices, cache, log, special string) string {
+		return mock.providerBlock() + fmt.Sprintf(`
+resource "incusos_system_storage_pool" "data" {
+  name    = "data"
+  type    = "zfs-raid0"
+  devices = [for id in %s : "/dev/disk/by-id/data-${id}"]
+  cache   = [for id in %s : "/dev/disk/by-id/cache-${id}"]
+  log     = [for id in %s : "/dev/disk/by-id/log-${id}"]
+  special = {
+    type    = "zfs-raid0"
+    devices = [for id in %s : "/dev/disk/by-id/special-${id}"]
+  }
+}
+`, devices, cache, log, special)
+	}
+
+	const (
+		initial  = `["b", "c"]`
+		reversed = `["c", "b"]`
+		inserted = `["b", "a", "c"]`
+		appended = `["b", "c", "a"]`
+		replaced = `["b", "d", "a"]`
+		pool     = "incusos_system_storage_pool.data"
+	)
+	moved := regexp.MustCompile("existing device changed position")
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: config(initial, initial, initial, initial)},
+			{Config: config(reversed, initial, initial, initial), ExpectError: moved},
+			{Config: config(initial, reversed, initial, initial), ExpectError: moved},
+			{Config: config(initial, initial, reversed, initial), ExpectError: moved},
+			{Config: config(initial, initial, initial, reversed), ExpectError: moved},
+			{Config: config(inserted, initial, initial, initial), ExpectError: moved},
+			{
+				Config: config(appended, appended, appended, appended),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(pool, "devices.2", "/dev/disk/by-id/data-a"),
+					resource.TestCheckResourceAttr(pool, "cache.2", "/dev/disk/by-id/cache-a"),
+					resource.TestCheckResourceAttr(pool, "log.2", "/dev/disk/by-id/log-a"),
+					resource.TestCheckResourceAttr(pool, "special.devices.2", "/dev/disk/by-id/special-a"),
+				),
+			},
+			{
+				Config: config(replaced, replaced, replaced, replaced),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(pool, "devices.1", "/dev/disk/by-id/data-d"),
+					resource.TestCheckResourceAttr(pool, "cache.1", "/dev/disk/by-id/cache-d"),
+					resource.TestCheckResourceAttr(pool, "log.1", "/dev/disk/by-id/log-d"),
+					resource.TestCheckResourceAttr(pool, "special.devices.1", "/dev/disk/by-id/special-d"),
+				),
+			},
+		},
+	})
+}
+
 func TestAccStoragePoolAndVolume(t *testing.T) {
 	mock := newMockIncusOSServer(t)
 
