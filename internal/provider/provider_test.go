@@ -3102,6 +3102,13 @@ func TestAccApplicationDataSourceIncusDeployed(t *testing.T) {
 					Domain:   "incus.example.com",
 					URL:      "https://incus.example.com",
 				},
+				SSO: osapi.ApplicationIncusStateServicesSSO{
+					Deployed:             true,
+					Version:              "1.2.3",
+					URL:                  "https://sso.example.com",
+					AdminEmail:           "admin@example.invalid",
+					AdminInitialPassword: "test-only",
+				},
 			},
 		},
 	})
@@ -3186,6 +3193,11 @@ data "incusos_application" "incus_lts" {
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.version", "3.3.4"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.domain", "incus.example.com"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.reverse_proxy.url", "https://incus.example.com"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.sso.deployed", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.sso.version", "1.2.3"),
+					resource.TestCheckResourceAttr("data.incusos_application.incus", "incus.services.sso.url", "https://sso.example.com"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.sso.admin_email"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.incus", "incus.services.sso.admin_initial_password"),
 
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "id", "incus-lts-7.0"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.logging.debug", "false"),
@@ -3200,6 +3212,34 @@ data "incusos_application" "incus_lts" {
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.reverse_proxy.version", "3.3.4"),
 					resource.TestCheckNoResourceAttr("data.incusos_application.incus_lts", "incus.services.reverse_proxy.domain"),
 					resource.TestCheckResourceAttr("data.incusos_application.incus_lts", "incus.services.reverse_proxy.url", "https://192-0-2-10.nip.io"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccApplicationDataSourceLegacySSO(t *testing.T) {
+	mock := newMockIncusOSServer(t)
+
+	// Use raw JSON because marshaling the current API type always includes sso.
+	mock.mu.Lock()
+	mock.applications["incus-lts-7.0"] = json.RawMessage(`{"state":{"services":{"ovn":{"deployed":true}}}}`)
+	mock.mu.Unlock()
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config: mock.providerBlock() + `
+data "incusos_application" "legacy" {
+  name = "incus-lts-7.0"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.incusos_application.legacy", "incus.services.ovn.deployed", "true"),
+					resource.TestCheckResourceAttr("data.incusos_application.legacy", "incus.services.sso.deployed", "false"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.legacy", "incus.services.sso.version"),
+					resource.TestCheckNoResourceAttr("data.incusos_application.legacy", "incus.services.sso.url"),
 				),
 			},
 		},
