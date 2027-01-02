@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -245,5 +246,42 @@ func TestClientUnixSocketReconnect(t *testing.T) {
 	}
 	if info.Environment.Hostname != "reconnected-node" {
 		t.Fatalf("unexpected hostname: %q", info.Environment.Hostname)
+	}
+}
+
+func TestNewHTTPRequiresOptIn(t *testing.T) {
+	cfg := Config{Address: "http://127.0.0.1:8443"}
+	if _, err := New(cfg); err == nil {
+		t.Fatal("accepted HTTP by default")
+	}
+	cfg.InsecureSkipVerify = true
+	if _, err := New(cfg); err == nil {
+		t.Fatal("disabling certificate verification allowed HTTP")
+	}
+	cfg.InsecureSkipVerify = false
+	cfg.AllowInsecureHTTPForTesting = true
+	if _, err := New(cfg); err != nil {
+		t.Fatalf("creating HTTP test client: %v", err)
+	}
+}
+
+func TestClientRejectsHTTPDowngrade(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("received plaintext request")
+	}))
+	defer target.Close()
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{Address: srv.URL, InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.do(t.Context(), http.MethodPut, "/1.0/test", "test", nil)
+	if err == nil || !strings.Contains(err.Error(), "refusing redirect") {
+		t.Fatalf("expected downgrade rejection, got %v", err)
 	}
 }

@@ -159,7 +159,7 @@ func (p *IncusOSProvider) Configure(ctx context.Context, req provider.ConfigureR
 		needClientCert := clientCert == "" && clientCertPath == ""
 		needClientKey := clientKey == "" && clientKeyPath == ""
 
-		resolved, err := resolveIncusRemote(ctx, configDir, remoteName, allowKeepAlive, canSpawnKeepAlive, needClientCert, needClientKey)
+		resolved, err := resolveIncusRemote(ctx, configDir, remoteName, address, allowKeepAlive, canSpawnKeepAlive, needClientCert, needClientKey)
 		if err != nil {
 			resp.Diagnostics.AddError("Failed to Resolve Incus Remote", err.Error())
 
@@ -171,9 +171,7 @@ func (p *IncusOSProvider) Configure(ctx context.Context, req provider.ConfigureR
 				unixSocket = resolved.unixSocket
 				unixSocketReconnect = resolved.unixSocketReconnect
 			}
-			if address == "" {
-				address = resolved.address
-			}
+			address = resolved.address
 			if needClientCert {
 				clientCert = resolved.clientCert
 				clientCertPath = resolved.clientCertPath
@@ -332,7 +330,7 @@ func startKeepAliveProxy(ctx context.Context, cfg *cliconfig.Config, remoteName 
 	}
 }
 
-func resolveIncusRemote(ctx context.Context, configDir, remoteName string, allowKeepAlive, canSpawnKeepAlive, needClientCert, needClientKey bool) (*resolvedRemote, error) {
+func resolveIncusRemote(ctx context.Context, configDir, remoteName, explicitAddress string, allowKeepAlive, canSpawnKeepAlive, needClientCert, needClientKey bool) (*resolvedRemote, error) {
 	configPath := ""
 	if configDir != "" {
 		expanded := configDir
@@ -375,13 +373,18 @@ func resolveIncusRemote(ctx context.Context, configDir, remoteName string, allow
 		return nil, fmt.Errorf("incus remote %q uses unsupported protocol %q (only \"incus\" HTTPS remotes are supported for IncusOS)", remoteName, rem.Protocol)
 	}
 
-	addr := rem.LastWorkingAddr
-	if addr == "" && len(rem.Addrs) > 0 {
-		addr = rem.Addrs[0]
-	}
+	// An explicit endpoint uses only the remote's TLS settings. client.New
+	// validates that endpoint independently of the unused remote address.
+	addr := explicitAddress
+	if addr == "" {
+		addr = rem.LastWorkingAddr
+		if addr == "" && len(rem.Addrs) > 0 {
+			addr = rem.Addrs[0]
+		}
 
-	if !strings.HasPrefix(addr, "https://") && !strings.HasPrefix(addr, "http://") {
-		return nil, fmt.Errorf("incus remote %q has non-HTTPS address %q; IncusOS requires an HTTPS remote", remoteName, addr)
+		if !strings.HasPrefix(addr, "https://") {
+			return nil, fmt.Errorf("incus remote %q has a non-HTTPS address; IncusOS requires an HTTPS remote", remoteName)
+		}
 	}
 
 	if allowKeepAlive && rem.KeepAlive > 0 {

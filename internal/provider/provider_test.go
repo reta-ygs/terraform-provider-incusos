@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -461,6 +462,16 @@ resource "incusos_service_usbip" "this" {
 }
 
 func TestAccProviderIncusRemoteEnvVar(t *testing.T) {
+	testIncusRemoteEnvVar(t, false)
+}
+
+func TestAccProviderHTTPSOverridesHTTPRemote(t *testing.T) {
+	testIncusRemoteEnvVar(t, true)
+}
+
+func testIncusRemoteEnvVar(t *testing.T, overrideAddress bool) {
+	t.Helper()
+
 	mock := newMockIncusOSServer(t)
 
 	confDir := t.TempDir()
@@ -479,7 +490,13 @@ func TestAccProviderIncusRemoteEnvVar(t *testing.T) {
 		t.Fatalf("writing server cert: %v", err)
 	}
 
-	configYAML := "default-remote: local\nremotes:\n  node-01:\n    addr: " + mock.server.URL + "\n    protocol: incus\n    public: false\n"
+	remoteAddress := mock.server.URL
+	if overrideAddress {
+		remoteAddress = "http://127.0.0.1:8443"
+		t.Setenv("INCUSOS_ADDRESS", mock.server.URL)
+	}
+
+	configYAML := "default-remote: local\nremotes:\n  node-01:\n    addr: " + remoteAddress + "\n    protocol: incus\n    public: false\n"
 	if err := os.WriteFile(filepath.Join(confDir, "config.yml"), []byte(configYAML), 0o600); err != nil {
 		t.Fatalf("writing config.yml: %v", err)
 	}
@@ -3295,4 +3312,21 @@ data "incusos_application" "empty" {
 			},
 		},
 	})
+}
+
+func TestResolveIncusRemoteRejectsHTTP(t *testing.T) {
+	dir := t.TempDir()
+	const config = `remotes:
+  node-01:
+    addr: http://127.0.0.1:8443
+    protocol: incus
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := resolveIncusRemote(t.Context(), dir, "node-01", "", false, false, false, false)
+	if err == nil || !strings.Contains(err.Error(), "requires an HTTPS remote") {
+		t.Fatalf("expected HTTPS requirement error, got %v", err)
+	}
 }
