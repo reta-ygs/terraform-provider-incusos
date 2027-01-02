@@ -723,6 +723,7 @@ type applicationIncusServicesDataModel struct {
 	Ceph         applicationIncusCephDataModel         `tfsdk:"ceph"`
 	OVN          applicationIncusOVNDataModel          `tfsdk:"ovn"`
 	ReverseProxy applicationIncusReverseProxyDataModel `tfsdk:"reverse_proxy"`
+	SSO          applicationIncusSSODataModel          `tfsdk:"sso"`
 }
 
 type applicationIncusCephDataModel struct {
@@ -749,6 +750,12 @@ type applicationIncusReverseProxyDataModel struct {
 	URL      types.String `tfsdk:"url"`
 }
 
+type applicationIncusSSODataModel struct {
+	Deployed types.Bool   `tfsdk:"deployed"`
+	Version  types.String `tfsdk:"version"`
+	URL      types.String `tfsdk:"url"`
+}
+
 func NewApplicationDataSource() datasource.DataSource { return &applicationDataSource{} }
 
 func (d *applicationDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -757,7 +764,7 @@ func (d *applicationDataSource) Metadata(_ context.Context, req datasource.Metad
 
 func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph, OVN, and reverse proxy) when `name` is `incus` or `incus-lts-7.0`.",
+		MarkdownDescription: "Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph, OVN, reverse proxy, and SSO) when `name` is `incus` or `incus-lts-7.0`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true,
@@ -904,6 +911,24 @@ func (d *applicationDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 									},
 								},
 							},
+							"sso": schema.SingleNestedAttribute{
+								MarkdownDescription: "State of the managed single sign-on (SSO) service. The administrator email and initial password are excluded from Terraform state.",
+								Computed:            true,
+								Attributes: map[string]schema.Attribute{
+									"deployed": schema.BoolAttribute{
+										MarkdownDescription: "Whether SSO is deployed. False if the API omits SSO status.",
+										Computed:            true,
+									},
+									"version": schema.StringAttribute{
+										MarkdownDescription: "Deployed SSO version, or null when empty.",
+										Computed:            true,
+									},
+									"url": schema.StringAttribute{
+										MarkdownDescription: "SSO service URL, or null when empty.",
+										Computed:            true,
+									},
+								},
+							},
 						},
 					},
 				},
@@ -986,6 +1011,11 @@ func (d *applicationDataSource) Read(ctx context.Context, req datasource.ReadReq
 					Version:  stringValueOrNull(res.State.Services.ReverseProxy.Version, true),
 					Domain:   stringValueOrNull(res.State.Services.ReverseProxy.Domain, true),
 					URL:      stringValueOrNull(res.State.Services.ReverseProxy.URL, true),
+				},
+				SSO: applicationIncusSSODataModel{
+					Deployed: types.BoolValue(res.State.Services.SSO.Deployed),
+					Version:  stringValueOrNull(res.State.Services.SSO.Version, true),
+					URL:      stringValueOrNull(res.State.Services.SSO.URL, true),
 				},
 			},
 		}

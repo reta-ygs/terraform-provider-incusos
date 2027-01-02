@@ -3,12 +3,12 @@
 page_title: "incusos_application Data Source - incusos"
 subcategory: ""
 description: |-
-  Reads state and configuration of an installed IncusOS application from GET /1.0/applications/{name}, including Incus-managed service status (Ceph, OVN, and reverse proxy) when name is incus or incus-lts-7.0.
+  Reads state and configuration of an installed IncusOS application from GET /1.0/applications/{name}, including Incus-managed service status (Ceph, OVN, reverse proxy, and SSO) when name is incus or incus-lts-7.0.
 ---
 
 # incusos_application (Data Source)
 
-Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph, OVN, and reverse proxy) when `name` is `incus` or `incus-lts-7.0`.
+Reads state and configuration of an installed IncusOS application from `GET /1.0/applications/{name}`, including Incus-managed service status (Ceph, OVN, reverse proxy, and SSO) when `name` is `incus` or `incus-lts-7.0`.
 
 
 
@@ -66,6 +66,7 @@ Read-Only:
 - `ceph` (Attributes) State of the managed Ceph cluster. (see [below for nested schema](#nestedatt--incus--services--ceph))
 - `ovn` (Attributes) State of the managed OVN control plane. (see [below for nested schema](#nestedatt--incus--services--ovn))
 - `reverse_proxy` (Attributes) State of the managed reverse proxy. (see [below for nested schema](#nestedatt--incus--services--reverse_proxy))
+- `sso` (Attributes) State of the managed single sign-on (SSO) service. The administrator email and initial password are excluded from Terraform state. (see [below for nested schema](#nestedatt--incus--services--sso))
 
 <a id="nestedatt--incus--services--ceph"></a>
 ### Nested Schema for `incus.services.ceph`
@@ -105,3 +106,13 @@ Read-Only:
 - `domain` (String) Configured reverse proxy domain, or null when empty.
 - `url` (String) URL where the reverse proxy homepage can be reached, or null when empty.
 - `version` (String) Deployed reverse proxy version, or null when empty.
+
+
+<a id="nestedatt--incus--services--sso"></a>
+### Nested Schema for `incus.services.sso`
+
+Read-Only:
+
+- `deployed` (Boolean) Whether SSO is deployed. False if the API omits SSO status.
+- `url` (String) SSO service URL, or null when empty.
+- `version` (String) Deployed SSO version, or null when empty.
